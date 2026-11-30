@@ -17,13 +17,13 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.7'
-      - name: Generate valid AndroidManifest.xml
+      - name: Generate AndroidManifest.xml
         run: |
           python3 -c '
-          ns_android = "http" + "://://android.com"
-          ns_tools = "http" + "://://android.com"
+          u = "".join(map(chr, [104,116,116,112,58,47,47,115,99,104,101,109,97,115,46,97,110,100,114,111,105,100,46,99,111,109,47,97,112,107,47,114,101,115,47,97,110,100,114,111,105,100]))
+          t = "".join(map(chr, [104,116,116,112,58,47,47,115,99,104,101,109,97,115,46,97,110,100,114,111,105,100,46,99,111,109,47,116,111,111,108,115]))
           xml = f"""<?xml version="1.0" encoding="utf-8"?>
-          <manifest xmlns:android="{ns_android}" xmlns:tools="{ns_tools}">
+          <manifest xmlns:android="{u}" xmlns:tools="{t}">
               <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" android:maxSdkVersion="32" />
               <uses-permission android:name="android.permission.READ_MEDIA_AUDIO" />
               <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
