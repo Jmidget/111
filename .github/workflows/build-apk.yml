@@ -17,26 +17,23 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.7'
-      - name: Write clean AndroidManifest.xml
+      - name: Generate valid AndroidManifest.xml
         run: |
-          mkdir -p app/src/main
-          cat << 'EOF' > app/src/main/AndroidManifest.xml
-          <?xml version="1.0" encoding="utf-8"?>
-          <manifest xmlns:android="http://android.com"
-              xmlns:tools="http://android.com">
-
+          python3 -c '
+          ns_android = "http" + "://://android.com"
+          ns_tools = "http" + "://://android.com"
+          xml = f"""<?xml version="1.0" encoding="utf-8"?>
+          <manifest xmlns:android="{ns_android}" xmlns:tools="{ns_tools}">
               <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" android:maxSdkVersion="32" />
               <uses-permission android:name="android.permission.READ_MEDIA_AUDIO" />
               <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
               <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />
-
               <application
                   android:allowBackup="true"
                   android:label="Oto Session Player"
                   android:supportsRtl="true"
                   android:theme="@android:style/Theme.Material.NoActionBar"
                   tools:replace="android:theme">
-
                   <activity
                       android:name=".MainActivity"
                       android:exported="true"
@@ -46,7 +43,6 @@ jobs:
                           <category android:name="android.intent.category.LAUNCHER" />
                       </intent-filter>
                   </activity>
-
                   <service
                       android:name=".PlaybackService"
                       android:exported="true"
@@ -57,7 +53,10 @@ jobs:
                   </service>
               </application>
           </manifest>
-          EOF
+          """
+          with open("app/src/main/AndroidManifest.xml", "w") as f:
+              f.write(xml.strip() + "\n")
+          '
       - name: Build Debug APK
         run: gradle assembleDebug
       - name: Upload APK
