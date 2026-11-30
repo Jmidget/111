@@ -1,0 +1,259 @@
+package com.jmidget.otosessionplayer
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import coil.compose.AsyncImage
+import kotlinx.coroutines.launch
+
+@Composable
+fun SongsWithFastScroller(
+    songs: List<Song>,
+    currentSongId: Long?,
+    onSongClick: (Int) -> Unit,
+    onAddToSessionClick: (Song) -> Unit
+) {
+    val listState = rememberLazyListState()
+    val scope = rememberCoroutineScope()
+    val alphabet = remember { listOf("#") + ('A'..'Z').map { it.toString() } }
+    var activeLetter by remember { mutableStateOf<String?>(null) }
+    val letterIndexMap = remember(songs) {
+        val map = mutableMapOf<String, Int>()
+        songs.forEachIndexed { idx, song ->
+            val first = song.title.trim().firstOrNull()?.uppercaseChar()
+            val key = if (first != null && first in 'A'..'Z') first.toString() else "#"
+            if (!map.containsKey(key)) map[key] = idx
+        }
+        map
+    }
+
+    Box(modifier = Modifier.fillMaxSize()) {
+        LazyColumn(
+            state = listState,
+            contentPadding = PaddingValues(start = 16.dp, end = 34.dp, top = 8.dp, bottom = 110.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+            modifier = Modifier.fillMaxSize()
+        ) {
+            itemsIndexed(songs, key = { _, s -> s.id }) { index, song ->
+                SongRowItem(
+                    song = song,
+                    isPlaying = song.id == currentSongId,
+                    onClick = { onSongClick(index) },
+                    onAddClick = { onAddToSessionClick(song) }
+                )
+            }
+        }
+        var railHeight by remember { mutableFloatStateOf(1f) }
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.SpaceEvenly,
+            modifier = Modifier
+                .align(Alignment.CenterEnd)
+                .padding(end = 4.dp, top = 12.dp, bottom = 96.dp)
+                .width(24.dp)
+                .fillMaxHeight()
+                .clip(RoundedCornerShape(12.dp))
+                .background(MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.75f))
+                .onSizeChanged { railHeight = it.height.toFloat().coerceAtLeast(1f) }
+                .pointerInput(songs) {
+                    detectTapGestures { offset ->
+                        val idx = ((offset.y / railHeight) * alphabet.size).toInt().coerceIn(0, alphabet.lastIndex)
+                        val letter = alphabet[idx]
+                        activeLetter = letter
+                        letterIndexMap[letter]?.let { target -> scope.launch { listState.scrollToItem(target) } }
+                    }
+                }
+                .pointerInput(songs) {
+                    detectDragGestures(
+                        onDragEnd = { activeLetter = null },
+                        onDragCancel = { activeLetter = null }
+                    ) { change, _ ->
+                        change.consume()
+                        val idx = ((change.position.y / railHeight) * alphabet.size).toInt().coerceIn(0, alphabet.lastIndex)
+                        val letter = alphabet[idx]
+                        activeLetter = letter
+                        letterIndexMap[letter]?.let { target -> scope.launch { listState.scrollToItem(target) } }
+                    }
+                }
+        ) {
+            alphabet.forEach { letter ->
+                Text(
+                    text = letter,
+                    fontSize = 9.sp,
+                    fontWeight = if (activeLetter == letter) FontWeight.Bold else FontWeight.Medium,
+                    color = if (activeLetter == letter) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        }
+        if (activeLetter != null) {
+            Box(
+                contentAlignment = Alignment.Center,
+                modifier = Modifier
+                    .align(Alignment.Center)
+                    .size(72.dp)
+                    .clip(RoundedCornerShape(24.dp))
+                    .background(MaterialTheme.colorScheme.primaryContainer)
+            ) {
+                Text(
+                    text = activeLetter!!,
+                    style = MaterialTheme.typography.headlineLarge,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.onPrimaryContainer
+                )
+            }
+        }
+    }
+}
+@Composable
+fun SongRowItem(
+    song: Song,
+    isPlaying: Boolean,
+    onClick: () -> Unit,
+    onAddClick: () -> Unit
+) {
+    val bgColor = if (isPlaying) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainerLow
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(16.dp))
+            .background(bgColor)
+            .clickable { onClick() }
+            .padding(10.dp)
+    ) {
+        Box(
+            contentAlignment = Alignment.Center,
+            modifier = Modifier
+                .size(48.dp)
+                .clip(RoundedCornerShape(12.dp))
+                .background(MaterialTheme.colorScheme.surfaceContainerHighest)
+        ) {
+            Icon(
+                imageVector = if (isPlaying) Icons.Rounded.GraphicEq else Icons.Rounded.MusicNote,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.primary
+            )
+            AsyncImage(
+                model = song.albumArtUri,
+                contentDescription = null,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize()
+            )
+        }
+        Spacer(Modifier.width(12.dp))
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = song.title,
+                style = MaterialTheme.typography.bodyLarge,
+                fontWeight = if (isPlaying) FontWeight.Bold else FontWeight.Medium,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            Text(
+                text = "${song.artist} • ${song.album}",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+        IconButton(onClick = onAddClick) {
+            Icon(Icons.Rounded.PlaylistAdd, contentDescription = "Add to Playlist Session")
+        }
+    }
+}
+@Composable
+fun FoldersBrowser(
+    allSongs: List<Song>,
+    currentSongId: Long?,
+    onPlayFolderSongs: (List<Song>, Int) -> Unit,
+    onAddToSessionClick: (Song) -> Unit
+) {
+    val folders = remember(allSongs) {
+        allSongs.groupBy { it.folderPath }
+            .map { (path, list) -> Triple(path, list.firstOrNull()?.folderName ?: "Folder", list) }
+            .sortedBy { it.second.lowercase() }
+    }
+    var selectedFolderPath by remember { mutableStateOf<String?>(null) }
+
+    if (selectedFolderPath == null) {
+        LazyColumn(
+            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 110.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            itemsIndexed(folders) { _, (path, name, songsInFolder) ->
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(18.dp))
+                        .background(MaterialTheme.colorScheme.surfaceContainer)
+                        .clickable { selectedFolderPath = path }
+                        .padding(14.dp)
+                ) {
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier
+                            .size(44.dp)
+                            .clip(CircleShape)
+                            .background(MaterialTheme.colorScheme.primaryContainer)
+                    ) {
+                        Icon(Icons.Rounded.Folder, contentDescription = null, tint = MaterialTheme.colorScheme.onPrimaryContainer)
+                    }
+                    Spacer(Modifier.width(14.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(name, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text("${songsInFolder.size} tracks • $path", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                    Icon(Icons.Rounded.ChevronRight, contentDescription = null)
+                }
+            }
+        }
+    } else {
+        val folderSongs = folders.firstOrNull { it.first == selectedFolderPath }?.third.orEmpty()
+        val folderTitle = folders.firstOrNull { it.first == selectedFolderPath }?.second ?: "Folder"
+        Column(modifier = Modifier.fillMaxSize()) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp)
+            ) {
+                IconButton(onClick = { selectedFolderPath = null }) {
+                    Icon(Icons.Rounded.ArrowBack, contentDescription = "Back to Folders")
+                }
+                Text(folderTitle, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+                FilledTonalButton(onClick = { if (folderSongs.isNotEmpty()) onPlayFolderSongs(folderSongs, 0) }) {
+                    Icon(Icons.Rounded.PlayArrow, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(4.dp))
+                    Text("Play All")
+                }
+            }
+            SongsWithFastScroller(
+                songs = folderSongs,
+                currentSongId = currentSongId,
+                onSongClick = { idx -> onPlayFolderSongs(folderSongs, idx) },
+                onAddToSessionClick = onAddToSessionClick
+            )
+        }
+    }
+}
