@@ -289,3 +289,142 @@ fun FoldersBrowser(
         }
     }
 }
+// --- PASTE THIS AT THE VERY BOTTOM OF OtoComponents.kt ---
+
+@Composable
+fun PlaylistsCollageGrid(
+    sessions: List<PlaylistSession>,
+    songMap: Map<Long, Song>,
+    activeSessionId: String,
+    onSelectSession: (PlaylistSession) -> Unit,
+    onPlaySession: (PlaylistSession) -> Unit,
+    onCreateNewPlaylist: () -> Unit
+) {
+    androidx.compose.foundation.lazy.grid.LazyVerticalGrid(
+        columns = androidx.compose.foundation.lazy.grid.GridCells.Fixed(2),
+        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 110.dp),
+        horizontalArrangement = Arrangement.spacedBy(14.dp),
+        verticalArrangement = Arrangement.spacedBy(16.dp),
+        modifier = Modifier.fillMaxSize()
+    ) {
+        items(sessions.size, key = { sessions[it].id }) { index ->
+            val session = sessions[index]
+            val sessionSongs = remember(session.songIds, songMap) {
+                session.songIds.mapNotNull { songMap[it] }
+            }
+            val coverUris = remember(sessionSongs) {
+                sessionSongs.map { it.albumArtUri }.distinct().take(5).ifEmpty {
+                    sessionSongs.take(5).map { it.albumArtUri }
+                }
+            }
+            val isActive = session.id == activeSessionId
+
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable { onSelectSession(session) }
+            ) {
+                // Rounded Square 5-Cover Diagonal Collage Card
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .aspectRatio(1f)
+                        .clip(RoundedCornerShape(22.dp))
+                        .background(
+                            if (isActive) MaterialTheme.colorScheme.primaryContainer
+                            else MaterialTheme.colorScheme.surfaceContainerHigh
+                        )
+                ) {
+                    if (coverUris.isEmpty()) {
+                        Icon(
+                            imageVector = Icons.Rounded.QueueMusic,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(48.dp).align(Alignment.Center)
+                        )
+                    } else {
+                        // Diagonal 5-tile collage layout matching Oto Music
+                        val tilePositions = listOf(
+                            Alignment.TopStart,
+                            Alignment.TopEnd,
+                            Alignment.Center,
+                            Alignment.BottomStart,
+                            Alignment.BottomEnd
+                        )
+                        coverUris.forEachIndexed { idx, uri ->
+                            val align = tilePositions[idx % tilePositions.size]
+                            val tileSize = if (idx == 2) 0.56f else 0.50f
+                            AsyncImage(
+                                model = uri,
+                                contentDescription = null,
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier
+                                    .fillMaxSize(tileSize)
+                                    .align(align)
+                                    .clip(RoundedCornerShape(10.dp))
+                            )
+                        }
+                    }
+
+                    // Circular Play Overlay Button in Bottom-Left Corner
+                    FilledIconButton(
+                        onClick = { onPlaySession(session) },
+                        shape = CircleShape,
+                        colors = IconButtonDefaults.filledIconButtonColors(
+                            containerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.88f),
+                            contentColor = MaterialTheme.colorScheme.onSurface
+                        ),
+                        modifier = Modifier
+                            .align(Alignment.BottomStart)
+                            .padding(10.dp)
+                            .size(38.dp)
+                    ) {
+                        Icon(Icons.Rounded.PlayArrow, contentDescription = "Play ${session.name}")
+                    }
+                }
+
+                Spacer(Modifier.height(6.dp))
+                Text(
+                    text = session.name,
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = if (isActive) FontWeight.Bold else FontWeight.SemiBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    text = "${session.songIds.size} Songs",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        }
+
+        // "+ New Playlist" Card
+        item {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable { onCreateNewPlaylist() }
+            ) {
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .aspectRatio(1f)
+                        .clip(RoundedCornerShape(22.dp))
+                        .background(MaterialTheme.colorScheme.surfaceContainerLow)
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Add,
+                        contentDescription = "New Playlist",
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(44.dp)
+                    )
+                }
+                Spacer(Modifier.height(6.dp))
+                Text("New Playlist", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Medium)
+                Text("Create session", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        }
+    }
+}
