@@ -44,6 +44,7 @@ import androidx.media3.session.SessionToken
 import coil.compose.AsyncImage
 import com.google.common.util.concurrent.MoreExecutors
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -484,11 +485,44 @@ fun OtoSessionApp() {
                                     .map { (path, list) -> Triple(path, list.firstOrNull()?.folderName ?: "Folder", list.size) }
                                     .sortedBy { it.second.lowercase() }
                             }
+                            val scope = rememberCoroutineScope()
+                            var updateStatus by remember {
+                                val ver = try {
+                                    context.packageManager.getPackageInfo(context.packageName, 0).versionName
+                                } catch (e: Exception) {
+                                    "1.0"
+                                }
+                                mutableStateOf("Installed: v$ver")
+                            }
+
                             LazyColumn(
                                 contentPadding = PaddingValues(16.dp),
                                 verticalArrangement = Arrangement.spacedBy(12.dp)
                             ) {
                                 item {
+                                    Surface(
+                                        shape = RoundedCornerShape(16.dp),
+                                        color = MaterialTheme.colorScheme.secondaryContainer,
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) {
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            modifier = Modifier.padding(14.dp)
+                                        ) {
+                                            Column(modifier = Modifier.weight(1f)) {
+                                                Text("App Updates (OTA)", fontWeight = FontWeight.Bold)
+                                                Text(updateStatus, style = MaterialTheme.typography.bodySmall)
+                                            }
+                                            FilledTonalButton(onClick = {
+                                                scope.launch {
+                                                    OtaUpdater.checkAndInstallUpdate(context) { msg -> updateStatus = msg }
+                                                }
+                                            }) {
+                                                Text("Check")
+                                            }
+                                        }
+                                    }
+                                    Spacer(Modifier.height(12.dp))
                                     Text("Appearance & Theme", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
                                     Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
                                         Text("Dynamic Cover Art Colors", modifier = Modifier.weight(1f))
