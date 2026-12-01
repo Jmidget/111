@@ -792,11 +792,12 @@ fun OtoSessionApp() {
                                     songs = playlistSongs,
                                     currentSongId = currentSongId,
                                     selectedSongIds = selectedSongIds,
-                                    headerContent = {
+                                    headerContent = { listState ->
                                         CollapsingDiagonalPlaylistHeader(
                                             playlistName = openedPlaylist.name,
                                             songs = playlistSongs,
                                             hasSavedSession = openedPlaylist.positionMs > 0L,
+                                            listState = listState,
                                             onBack = { viewingPlaylistId = null },
                                             onPlayOrResume = {
                                                 if (playlistSongs.isNotEmpty()) {
