@@ -44,76 +44,68 @@ jobs:
       - name: Generate AndroidManifest.xml and Auto XML
         run: |
           mkdir -p app/src/main/res/xml
-          cat << 'EOF' > app/src/main/res/xml/automotive_app_desc.xml
-          <?xml version="1.0" encoding="utf-8"?>
-          <automotiveApp>
-              <uses name="media" />
-          </automotiveApp>
-          EOF
           python3 -c '
-          ns_android = "".join(map(chr, [104,116,116,112,58,47,47,115,99,104,101,109,97,115,46,97,110,100,114,111,105,100,46,99,111,109,47,97,112,107,47,114,101,115,47,97,110,100,114,111,105,100]))
-          ns_tools = "".join(map(chr, [104,116,116,112,58,47,47,115,99,104,101,109,97,115,46,97,110,100,114,111,105,100,46,99,111,109,47,116,111,111,108,115]))
-          xml = f"""<?xml version="1.0" encoding="utf-8"?>
-          <manifest xmlns:android="{ns_android}" xmlns:tools="{ns_tools}">
-              <uses-permission android:name="android.permission.INTERNET" />
-              <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
-              <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" android:maxSdkVersion="32" />
-              <uses-permission android:name="android.permission.READ_MEDIA_AUDIO" />
-              <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
-              <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />
-              <application
-                  android:allowBackup="true"
-                  android:label="Oto Session Player"
-                  android:supportsRtl="true"
-                  android:theme="@android:style/Theme.Material.NoActionBar"
-                  tools:replace="android:theme">
-                  <meta-data
-                      android:name="com.google.android.gms.car.application"
-                      android:resource="@xml/automotive_app_desc" />
-                  <provider
-                      android:name="androidx.core.content.FileProvider"
-                      android:authorities="com.jmidget.otosessionplayer.fileprovider"
-                      android:exported="false"
-                      android:grantUriPermissions="true">
-                      <meta-data
-                          android:name="android.support.FILE_PROVIDER_PATHS"
-                          android:resource="@xml/file_paths" />
-                  </provider>
-                  <activity
-                      android:name=".MainActivity"
-                  </provider>
-                  <activity
-                      android:name=".MainActivity"
-                      android:exported="true"
-                      android:launchMode="singleTop">
-                      <intent-filter>
-                          <action android:name="android.intent.action.MAIN" />
-                          <category android:name="android.intent.category.LAUNCHER" />
-                      </intent-filter>
-                  </activity>
-                  <service
-                      android:name=".PlaybackService"
-                      android:exported="true"
-                      android:foregroundServiceType="mediaPlayback">
-                      <intent-filter>
-                          <action android:name="androidx.media3.session.MediaLibraryService" />
-                          <action android:name="androidx.media3.session.MediaSessionService" />
-                          <action android:name="android.media.browse.MediaBrowserService" />
-                      </intent-filter>
-                  </service>
-              </application>
-          </manifest>
-          """
-          with open("app/src/main/AndroidManifest.xml", "w") as f:
-              f.write(xml.strip() + "\n")
-          '
-          cat << 'EOF' > app/src/main/res/xml/file_paths.xml
-          <?xml version="1.0" encoding="utf-8"?>
-          <paths>
-              <cache-path name="updates" path="." />
-          </paths>
-          EOF
+          with open("app/src/main/res/xml/automotive_app_desc.xml", "w") as f:
+              f.write("<?xml version=\"1.0\" encoding=\"utf-8\"?>\n<automotiveApp>\n    <uses name=\"media\" />\n</automotiveApp>\n")
 
+          with open("app/src/main/res/xml/file_paths.xml", "w") as f:
+              f.write("<?xml version=\"1.0\" encoding=\"utf-8\"?>\n<paths>\n    <cache-path name=\"updates\" path=\".\" />\n</paths>\n")
+
+          ns_a = "http" + "://schemas." + "://android.com"
+          ns_t = "http" + "://schemas." + "://android.com"
+          lines = [
+              "<?xml version=\"1.0\" encoding=\"utf-8\"?>",
+              f"<manifest xmlns:android=\"{ns_a}\" xmlns:tools=\"{ns_t}\">",
+              "    <uses-permission android:name=\"android.permission.INTERNET\" />",
+              "    <uses-permission android:name=\"android.permission.REQUEST_INSTALL_PACKAGES\" />",
+              "    <uses-permission android:name=\"android.permission.READ_EXTERNAL_STORAGE\" android:maxSdkVersion=\"32\" />",
+              "    <uses-permission android:name=\"android.permission.READ_MEDIA_AUDIO\" />",
+              "    <uses-permission android:name=\"android.permission.FOREGROUND_SERVICE\" />",
+              "    <uses-permission android:name=\"android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK\" />",
+              "    <application",
+              "        android:allowBackup=\"true\"",
+              "        android:label=\"Oto Session Player\"",
+              "        android:supportsRtl=\"true\"",
+              "        android:theme=\"@android:style/Theme.Material.NoActionBar\"",
+              "        tools:replace=\"android:theme\">",
+              "        <meta-data",
+              "            android:name=\"com.google.android.gms.car.application\"",
+              "            android:resource=\"@xml/automotive_app_desc\" />",
+              "        <provider",
+              "            android:name=\"androidx.core.content.FileProvider\"",
+              "            android:authorities=\"com.jmidget.otosessionplayer.fileprovider\"",
+              "            android:exported=\"false\"",
+              "            android:grantUriPermissions=\"true\">",
+              "            <meta-data",
+              "                android:name=\"android.support.FILE_PROVIDER_PATHS\"",
+              "                android:resource=\"@xml/file_paths\" />",
+              "        </provider>",
+              "        <activity",
+              "            android:name=\".MainActivity\"",
+              "            android:exported=\"true\"",
+              "            android:launchMode=\"singleTop\">",
+              "            <intent-filter>",
+              "                <action android:name=\"android.intent.action.MAIN\" />",
+              "                <category android:name=\"android.intent.category.LAUNCHER\" />",
+              "            </intent-filter>",
+              "        </activity>",
+              "        <service",
+              "            android:name=\".PlaybackService\"",
+              "            android:exported=\"true\"",
+              "            android:foregroundServiceType=\"mediaPlayback\">",
+              "            <intent-filter>",
+              "                <action android:name=\"androidx.media3.session.MediaLibraryService\" />",
+              "                <action android:name=\"androidx.media3.session.MediaSessionService\" />",
+              "                <action android:name=\"android.media.browse.MediaBrowserService\" />",
+              "            </intent-filter>",
+              "        </service>",
+              "    </application>",
+              "</manifest>"
+          ]
+          with open("app/src/main/AndroidManifest.xml", "w") as f:
+              f.write("\n".join(lines) + "\n")
+          '
+          
       - name: Build Signed APK
         run: |
           gradle assembleRelease \
