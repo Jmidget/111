@@ -9,6 +9,7 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
@@ -16,6 +17,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.*
@@ -24,9 +26,12 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
@@ -44,17 +49,7 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContent {
-            val isDark = androidx.compose.foundation.isSystemInDarkTheme()
-            val colorScheme = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                if (isDark) dynamicDarkColorScheme(this) else dynamicLightColorScheme(this)
-            } else {
-                if (isDark) darkColorScheme() else lightColorScheme()
-            }
-            MaterialTheme(colorScheme = colorScheme) {
-                Surface(modifier = Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
-                    OtoSessionApp()
-                }
-            }
+            OtoSessionApp()
         }
     }
 }
@@ -74,19 +69,26 @@ fun OtoSessionApp() {
     val permLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         hasPermission = granted
     }
+    LaunchedEffect(Unit) { if (!hasPermission) permLauncher.launch(requiredPerm) }
 
-    LaunchedEffect(Unit) {
-        if (!hasPermission) permLauncher.launch(requiredPerm)
-    }
-
-    var allSongs by remember { mutableStateOf<List<Song>>(emptyList()) }
+    var rawAllSongs by remember { mutableStateOf<List<Song>>(emptyList()) }
+    var allowedFolders by remember { mutableStateOf(SessionStore.loadAllowedFolders(context)) }
     var sessions by remember { mutableStateOf<List<PlaylistSession>>(emptyList()) }
     var activeSessionId by remember { mutableStateOf("pl-all") }
+
     var selectedTab by remember { mutableIntStateOf(0) }
+    var sortByDateAdded by remember { mutableStateOf(false) }
     var searchQuery by remember { mutableStateOf("") }
+    var isDarkMode by remember { mutableStateOf(false) }
+    var dynamicThemeEnabled by remember { mutableStateOf(true) }
+    var seedColor by remember { mutableStateOf(Color(0xFF7D5260)) }
+
     var showNewSessionDialog by remember { mutableStateOf(false) }
     var songToAddToSession by remember { mutableStateOf<Song?>(null) }
     var showNowPlayingSheet by remember { mutableStateOf(false) }
+    var showSpeedDialog by remember { mutableStateOf(false) }
+    var sleepTimerMinutesLeft by remember { mutableIntStateOf(0) }
+    var showSleepDialog by remember { mutableStateOf(false) }
 
     var controller by remember { mutableStateOf<MediaController?>(null) }
     var isPlaying by remember { mutableStateOf(false) }
@@ -110,32 +112,57 @@ fun OtoSessionApp() {
         }, MoreExecutors.directExecutor())
         onDispose { controller?.release() }
     }
+    val visibleLibrarySongs = remember(rawAllSongs, allowedFolders) {
+        if (allowedFolders.isEmpty()) rawAllSongs
+        else rawAllSongs.filter { allowedFolders.contains(it.folderPath) }
+    }
+
     LaunchedEffect(hasPermission) {
         if (hasPermission) {
             val loaded = MusicRepository.loadAllSongs(context)
-            allSongs = loaded
-            val (savedSessions, savedActive) = SessionStore.loadSessions(context, loaded.map { it.id })
+            rawAllSongs = loaded
+            val filteredIds = if (allowedFolders.isEmpty()) loaded.map { it.id } else loaded.filter { allowedFolders.contains(it.folderPath) }.map { it.id }
+            val (savedSessions, savedActive) = SessionStore.loadSessions(context, filteredIds)
             sessions = savedSessions
             activeSessionId = savedActive
         }
     }
 
-    LaunchedEffect(controller, isPlaying) {
-        while (true) {
-            controller?.let { mc ->
-                currentPosMs = mc.currentPosition.coerceAtLeast(0L)
-                if (mc.duration > 0) durationMs = mc.duration
-            }
-            delay(500)
-        }
-    }
-
-    val songMap = remember(allSongs) { allSongs.associateBy { it.id } }
+    val songMap = remember(rawAllSongs) { rawAllSongs.associateBy { it.id } }
     val activeSession = remember(sessions, activeSessionId) {
         sessions.firstOrNull { it.id == activeSessionId } ?: sessions.firstOrNull()
     }
     val currentSong = remember(currentSongId, songMap) { currentSongId?.let { songMap[it] } }
 
+    LaunchedEffect(currentSong?.albumArtUri, dynamicThemeEnabled) {
+        seedColor = if (dynamicThemeEnabled && currentSong != null) {
+            extractSeedColorFromUri(context, currentSong.albumArtUri, Color(0xFF7D5260))
+        } else {
+            Color(0xFF7D5260)
+        }
+    }
+
+    LaunchedEffect(controller, isPlaying) {
+        var tickCounter = 0
+        while (true) {
+            controller?.let { mc ->
+                currentPosMs = mc.currentPosition.coerceAtLeast(0L)
+                if (mc.duration > 0) durationMs = mc.duration
+            }
+            delay(1000)
+            if (sleepTimerMinutesLeft > 0 && isPlaying) {
+                tickCounter++
+                if (tickCounter >= 60) {
+                    tickCounter = 0
+                    sleepTimerMinutesLeft--
+                    if (sleepTimerMinutesLeft == 0) controller?.pause()
+                }
+            }
+        }
+    }
+
+    val animatedSeed by animateColorAsState(targetValue = seedColor, label = "seed")
+    val colorScheme = remember(animatedSeed, isDarkMode) { buildDynamicOtoScheme(animatedSeed, isDarkMode) }
     fun playQueueInSession(session: PlaylistSession, queueSongs: List<Song>, startIndex: Int, resumeMs: Long = 0L, autoPlay: Boolean = true) {
         val mc = controller ?: return
         if (queueSongs.isEmpty()) return
@@ -192,324 +219,526 @@ fun OtoSessionApp() {
             currentSongId = null
         }
     }
-    if (!hasPermission) {
-        Column(
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.Center,
-            modifier = Modifier.fillMaxSize().padding(24.dp)
-        ) {
-            Icon(Icons.Rounded.LibraryMusic, contentDescription = null, modifier = Modifier.size(64.dp), tint = MaterialTheme.colorScheme.primary)
-            Spacer(Modifier.height(16.dp))
-            Text("Storage permission is needed to scan your SD card music.", style = MaterialTheme.typography.titleMedium)
-            Spacer(Modifier.height(16.dp))
-            Button(onClick = { permLauncher.launch(requiredPerm) }) { Text("Grant Permission") }
-        }
-        return
+
+    fun toggleShuffle() {
+        val cur = activeSession ?: return
+        val nextShuffle = !cur.isShuffle
+        controller?.shuffleModeEnabled = nextShuffle
+        sessions = sessions.map { if (it.id == cur.id) it.copy(isShuffle = nextShuffle) else it }
+        SessionStore.saveSessions(context, sessions, activeSessionId)
     }
 
-    Scaffold(
-        topBar = {
-            Column(modifier = Modifier.fillMaxWidth().statusBarsPadding().padding(top = 8.dp)) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp)
-                ) {
-                    Text("Oto Session Player", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
-                    IconButton(onClick = {
-                        val refreshed = MusicRepository.loadAllSongs(context)
-                        allSongs = refreshed
-                        sessions = sessions.map { if (it.isLibrary) it.copy(songIds = refreshed.map { s -> s.id }) else it }
-                    }) {
-                        Icon(Icons.Rounded.Refresh, contentDescription = "Rescan SD Card")
-                    }
-                }
-
-                OutlinedTextField(
-                    value = searchQuery,
-                    onValueChange = { searchQuery = it },
-                    placeholder = { Text("Search ${allSongs.size} songs, artists, albums...") },
-                    leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
-                    trailingIcon = {
-                        if (searchQuery.isNotEmpty()) {
-                            IconButton(onClick = { searchQuery = "" }) { Icon(Icons.Rounded.Close, contentDescription = null) }
-                        }
-                    },
-                    singleLine = true,
-                    shape = RoundedCornerShape(28.dp),
-                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp)
-                )
-
-                LazyRow(
-                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 4.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    items(sessions, key = { it.id }) { session ->
-                        val isSelected = session.id == activeSessionId
-                        FilterChip(
-                            selected = isSelected,
-                            onClick = { switchPlaylistSession(session) },
-                            label = { Text("${session.name} (${session.songIds.size})") },
-                            leadingIcon = if (session.songIds.isNotEmpty()) {
-                                { Icon(Icons.Rounded.Album, contentDescription = null, modifier = Modifier.size(16.dp)) }
-                            } else null
-                        )
-                    }
-                    item {
-                        FilledTonalIconButton(onClick = { showNewSessionDialog = true }, modifier = Modifier.size(34.dp)) {
-                            Icon(Icons.Rounded.Add, contentDescription = "New Playlist Session", modifier = Modifier.size(18.dp))
-                        }
-                    }
-                }
-            }
-        },
-        bottomBar = {
-            Column {
-                if (currentSong != null) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 12.dp, vertical = 4.dp)
-                            .clip(RoundedCornerShape(20.dp))
-                            .background(MaterialTheme.colorScheme.secondaryContainer)
-                            .clickable { showNowPlayingSheet = true }
-                            .padding(10.dp)
-                    ) {
-                        AsyncImage(
-                            model = currentSong.albumArtUri,
-                            contentDescription = null,
-                            contentScale = ContentScale.Crop,
-                            modifier = Modifier.size(44.dp).clip(RoundedCornerShape(10.dp)).background(MaterialTheme.colorScheme.primaryContainer)
-                        )
-                        Spacer(Modifier.width(12.dp))
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(currentSong.title, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            Text(currentSong.artist, style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        }
-                        IconButton(onClick = { controller?.seekToPrevious() }) { Icon(Icons.Rounded.SkipPrevious, contentDescription = null) }
-                        FilledIconButton(onClick = { if (isPlaying) controller?.pause() else controller?.play() }) {
-                            Icon(if (isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow, contentDescription = null)
-                        }
-                        IconButton(onClick = { controller?.seekToNext() }) { Icon(Icons.Rounded.SkipNext, contentDescription = null) }
-                    }
-                }
-
-                NavigationBar {
-                    NavigationBarItem(
-                        selected = selectedTab == 0,
-                        onClick = { selectedTab = 0 },
-                        icon = { Icon(Icons.Rounded.MusicNote, contentDescription = null) },
-                        label = { Text("Songs") }
-                    )
-                    NavigationBarItem(
-                        selected = selectedTab == 1,
-                        onClick = { selectedTab = 1 },
-                        icon = { Icon(Icons.Rounded.Folder, contentDescription = null) },
-                        label = { Text("Folders") }
-                    )
-                    NavigationBarItem(
-                        selected = selectedTab == 2,
-                        onClick = { selectedTab = 2 },
-                        icon = { Icon(Icons.Rounded.QueueMusic, contentDescription = null) },
-                        label = { Text(activeSession?.name ?: "Session") }
-                    )
-                }
-            }
+    fun cycleRepeat() {
+        val cur = activeSession ?: return
+        val nextRepeat = (cur.repeatMode + 1) % 3
+        controller?.repeatMode = when (nextRepeat) {
+            1 -> Player.REPEAT_MODE_ALL
+            2 -> Player.REPEAT_MODE_ONE
+            else -> Player.REPEAT_MODE_OFF
         }
-    ) { innerPadding ->
-        Box(modifier = Modifier.fillMaxSize().padding(innerPadding)) {
-            val filteredSongs = remember(allSongs, searchQuery) {
-                if (searchQuery.isBlank()) allSongs
-                else allSongs.filter {
-                    it.title.contains(searchQuery, ignoreCase = true) ||
-                        it.artist.contains(searchQuery, ignoreCase = true) ||
-                        it.album.contains(searchQuery, ignoreCase = true)
+        sessions = sessions.map { if (it.id == cur.id) it.copy(repeatMode = nextRepeat) else it }
+        SessionStore.saveSessions(context, sessions, activeSessionId)
+    }
+    MaterialTheme(colorScheme = colorScheme) {
+        Surface(modifier = Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
+            if (!hasPermission) {
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.Center,
+                    modifier = Modifier.fillMaxSize().padding(24.dp)
+                ) {
+                    Icon(Icons.Rounded.LibraryMusic, contentDescription = null, modifier = Modifier.size(64.dp), tint = MaterialTheme.colorScheme.primary)
+                    Spacer(Modifier.height(16.dp))
+                    Text("Allow storage access to load your SD card music.", style = MaterialTheme.typography.titleMedium, textAlign = TextAlign.Center)
+                    Spacer(Modifier.height(16.dp))
+                    Button(onClick = { permLauncher.launch(requiredPerm) }) { Text("Grant Permission") }
                 }
+                return@Surface
             }
 
-            when (selectedTab) {
-                0 -> SongsWithFastScroller(
-                    songs = filteredSongs,
-                    currentSongId = currentSongId,
-                    onSongClick = { idx ->
-                        val libSession = sessions.firstOrNull { it.isLibrary } ?: activeSession ?: return@SongsWithFastScroller
-                        activeSessionId = libSession.id
-                        playQueueInSession(libSession, filteredSongs, idx)
-                    },
-                    onAddToSessionClick = { song -> songToAddToSession = song }
-                )
-                1 -> FoldersBrowser(
-                    allSongs = filteredSongs,
-                    currentSongId = currentSongId,
-                    onPlayFolderSongs = { folderSongs, idx ->
-                        activeSession?.let { playQueueInSession(it, folderSongs, idx) }
-                    },
-                    onAddToSessionClick = { song -> songToAddToSession = song }
-                )
-                2 -> {
-                    val sessionSongs = remember(activeSession, songMap) {
-                        activeSession?.songIds?.mapNotNull { songMap[it] }.orEmpty()
-                    }
-                    if (sessionSongs.isEmpty()) {
-                        Box(contentAlignment = Alignment.Center, modifier = Modifier.fillMaxSize()) {
-                            Text("Tap + next to any song to add it to ${activeSession?.name}")
-                        }
-                    } else {
-                        LazyColumn(
-                            contentPadding = PaddingValues(16.dp),
-                            verticalArrangement = Arrangement.spacedBy(8.dp)
+            Scaffold(
+                topBar = {
+                    Column(modifier = Modifier.fillMaxWidth().statusBarsPadding().padding(top = 8.dp)) {
+                        Surface(
+                            shape = CircleShape,
+                            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp).height(52.dp)
                         ) {
-                            itemsIndexed(sessionSongs) { idx, song ->
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .clip(RoundedCornerShape(16.dp))
-                                        .background(if (song.id == currentSongId) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainer)
-                                        .clickable { activeSession?.let { playQueueInSession(it, sessionSongs, idx) } }
-                                        .padding(10.dp)
-                                ) {
-                                    Text("${idx + 1}.", modifier = Modifier.width(28.dp), fontWeight = FontWeight.Bold)
-                                    Column(modifier = Modifier.weight(1f)) {
-                                        Text(song.title, maxLines = 1, overflow = TextOverflow.Ellipsis, fontWeight = FontWeight.Medium)
-                                        Text(song.artist, style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier.fillMaxSize().padding(horizontal = 12.dp)
+                            ) {
+                                Icon(Icons.Rounded.Menu, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                                Spacer(Modifier.width(10.dp))
+                                Box(modifier = Modifier.weight(1f)) {
+                                    if (searchQuery.isEmpty()) {
+                                        Text("Search your music", color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodyLarge)
                                     }
-                                    IconButton(
-                                        enabled = idx > 0,
-                                        onClick = {
-                                            val cur = activeSession ?: return@IconButton
-                                            val mutable = cur.songIds.toMutableList()
-                                            val moved = mutable.removeAt(idx)
-                                            mutable.add(idx - 1, moved)
-                                            sessions = sessions.map { if (it.id == cur.id) it.copy(songIds = mutable) else it }
-                                            SessionStore.saveSessions(context, sessions, activeSessionId)
+                                    androidx.compose.foundation.text.BasicTextField(
+                                        value = searchQuery,
+                                        onValueChange = { searchQuery = it },
+                                        singleLine = true,
+                                        textStyle = MaterialTheme.typography.bodyLarge.copy(color = MaterialTheme.colorScheme.onSurface),
+                                        modifier = Modifier.fillMaxWidth()
+                                    )
+                                }
+                                if (searchQuery.isNotEmpty()) {
+                                    IconButton(onClick = { searchQuery = "" }) { Icon(Icons.Rounded.Close, contentDescription = null) }
+                                }
+                                IconButton(onClick = { isDarkMode = !isDarkMode }) {
+                                    Icon(if (isDarkMode) Icons.Rounded.LightMode else Icons.Rounded.DarkMode, contentDescription = "Toggle Dark Mode")
+                                }
+                            }
+                        }
+
+                        LazyRow(
+                            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 4.dp),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            items(sessions, key = { it.id }) { session ->
+                                FilterChip(
+                                    selected = session.id == activeSessionId,
+                                    onClick = { switchPlaylistSession(session) },
+                                    label = { Text("${session.name} (${session.songIds.size})") },
+                                    shape = CircleShape
+                                )
+                            }
+                            item {
+                                FilledTonalIconButton(onClick = { showNewSessionDialog = true }, modifier = Modifier.size(32.dp)) {
+                                    Icon(Icons.Rounded.Add, contentDescription = "New Playlist", modifier = Modifier.size(18.dp))
+                                }
+                            }
+                        }
+                    }
+                },
+                bottomBar = {
+                    Column(modifier = Modifier.background(MaterialTheme.colorScheme.surfaceContainer)) {
+                        if (currentSong != null) {
+                            val progress = if (durationMs > 0) (currentPosMs.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f) else 0f
+                            LinearProgressIndicator(
+                                progress = { progress },
+                                modifier = Modifier.fillMaxWidth().height(2.5.dp),
+                                color = MaterialTheme.colorScheme.primary,
+                                trackColor = MaterialTheme.colorScheme.surfaceContainerHighest
+                            )
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable { showNowPlayingSheet = true }
+                                    .padding(horizontal = 14.dp, vertical = 8.dp)
+                            ) {
+                                AsyncImage(
+                                    model = currentSong.albumArtUri,
+                                    contentDescription = null,
+                                    contentScale = ContentScale.Crop,
+                                    modifier = Modifier.size(44.dp).clip(RoundedCornerShape(10.dp)).background(MaterialTheme.colorScheme.primaryContainer)
+                                )
+                                Spacer(Modifier.width(12.dp))
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(currentSong.title, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    Text(currentSong.artist, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                }
+                                IconButton(onClick = { if (isPlaying) controller?.pause() else controller?.play() }) {
+                                    Icon(if (isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow, contentDescription = null, modifier = Modifier.size(30.dp))
+                                }
+                            }
+                        }
+
+                        NavigationBar(containerColor = MaterialTheme.colorScheme.surfaceContainer) {
+                            NavigationBarItem(
+                                selected = selectedTab == 0,
+                                onClick = { selectedTab = 0 },
+                                icon = { Icon(Icons.Rounded.MusicNote, contentDescription = null) },
+                                label = { Text("Songs") }
+                            )
+                            NavigationBarItem(
+                                selected = selectedTab == 1,
+                                onClick = { selectedTab = 1 },
+                                icon = { Icon(Icons.Rounded.Folder, contentDescription = null) },
+                                label = { Text("Folders") }
+                            )
+                            NavigationBarItem(
+                                selected = selectedTab == 2,
+                                onClick = { selectedTab = 2 },
+                                icon = { Icon(Icons.Rounded.QueueMusic, contentDescription = null) },
+                                label = { Text("Queue") }
+                            )
+                            NavigationBarItem(
+                                selected = selectedTab == 3,
+                                onClick = { selectedTab = 3 },
+                                icon = { Icon(Icons.Rounded.Tune, contentDescription = null) },
+                                label = { Text("Settings") }
+                            )
+                        }
+                    }
+                }
+            ) { innerPadding ->
+                Box(modifier = Modifier.fillMaxSize().padding(innerPadding)) {
+                    val displayedSongs = remember(visibleLibrarySongs, searchQuery, sortByDateAdded) {
+                        val searched = if (searchQuery.isBlank()) visibleLibrarySongs
+                        else visibleLibrarySongs.filter {
+                            it.title.contains(searchQuery, ignoreCase = true) ||
+                                it.artist.contains(searchQuery, ignoreCase = true) ||
+                                it.album.contains(searchQuery, ignoreCase = true)
+                        }
+                        if (sortByDateAdded) searched.sortedByDescending { it.dateAdded } else searched
+                    }
+
+                    when (selectedTab) {
+                        0 -> Column(modifier = Modifier.fillMaxSize()) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp)
+                            ) {
+                                FilterChip(
+                                    selected = false,
+                                    onClick = { sortByDateAdded = !sortByDateAdded },
+                                    label = { Text(if (sortByDateAdded) "DATE ADDED ↓" else "TITLE ↑", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold) },
+                                    shape = CircleShape
+                                )
+                                Spacer(Modifier.weight(1f))
+                                FilledTonalIconButton(
+                                    onClick = {
+                                        if (displayedSongs.isNotEmpty()) {
+                                            val lib = sessions.firstOrNull { it.isLibrary } ?: activeSession ?: return@FilledTonalIconButton
+                                            val shuffledList = displayedSongs.shuffled()
+                                            playQueueInSession(lib, shuffledList, 0)
                                         }
-                                    ) { Icon(Icons.Rounded.KeyboardArrowUp, contentDescription = "Move Up") }
-                                    IconButton(
-                                        enabled = idx < sessionSongs.lastIndex,
-                                        onClick = {
-                                            val cur = activeSession ?: return@IconButton
-                                            val mutable = cur.songIds.toMutableList()
-                                            val moved = mutable.removeAt(idx)
-                                            mutable.add(idx + 1, moved)
-                                            sessions = sessions.map { if (it.id == cur.id) it.copy(songIds = mutable) else it }
-                                            SessionStore.saveSessions(context, sessions, activeSessionId)
+                                    },
+                                    modifier = Modifier.size(38.dp)
+                                ) {
+                                    Icon(Icons.Rounded.Shuffle, contentDescription = "Shuffle All", modifier = Modifier.size(20.dp))
+                                }
+                            }
+                            SongsWithFastScroller(
+                                songs = displayedSongs,
+                                currentSongId = currentSongId,
+                                onSongClick = { idx ->
+                                    val lib = sessions.firstOrNull { it.isLibrary } ?: activeSession ?: return@SongsWithFastScroller
+                                    activeSessionId = lib.id
+                                    playQueueInSession(lib, displayedSongs, idx)
+                                },
+                                onAddToSessionClick = { song -> songToAddToSession = song }
+                            )
+                        }
+
+                        1 -> FoldersBrowser(
+                            allSongs = displayedSongs,
+                            currentSongId = currentSongId,
+                            onPlayFolderSongs = { folderSongs, idx ->
+                                activeSession?.let { playQueueInSession(it, folderSongs, idx) }
+                            },
+                            onAddToSessionClick = { song -> songToAddToSession = song }
+                        )
+                        2 -> {
+                            val sessionSongs = remember(activeSession, songMap) {
+                                activeSession?.songIds?.mapNotNull { songMap[it] }.orEmpty()
+                            }
+                            if (sessionSongs.isEmpty()) {
+                                Box(contentAlignment = Alignment.Center, modifier = Modifier.fillMaxSize()) {
+                                    Text("Queue is empty — tap + on any song to add it to ${activeSession?.name}")
+                                }
+                            } else {
+                                LazyColumn(
+                                    contentPadding = PaddingValues(16.dp),
+                                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    itemsIndexed(sessionSongs) { idx, song ->
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .clip(RoundedCornerShape(16.dp))
+                                                .background(if (song.id == currentSongId) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainerLow)
+                                                .clickable { activeSession?.let { playQueueInSession(it, sessionSongs, idx) } }
+                                                .padding(10.dp)
+                                        ) {
+                                            Text("${idx + 1}", modifier = Modifier.width(28.dp), fontWeight = FontWeight.Bold)
+                                            Column(modifier = Modifier.weight(1f)) {
+                                                Text(song.title, maxLines = 1, overflow = TextOverflow.Ellipsis, fontWeight = FontWeight.Medium)
+                                                Text("${song.artist} • ${formatDurationMs(song.durationMs)}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                            }
+                                            IconButton(enabled = idx > 0, onClick = {
+                                                val cur = activeSession ?: return@IconButton
+                                                val mutable = cur.songIds.toMutableList()
+                                                val moved = mutable.removeAt(idx)
+                                                mutable.add(idx - 1, moved)
+                                                sessions = sessions.map { if (it.id == cur.id) it.copy(songIds = mutable) else it }
+                                                SessionStore.saveSessions(context, sessions, activeSessionId)
+                                            }) { Icon(Icons.Rounded.KeyboardArrowUp, contentDescription = "Move Up") }
+                                            IconButton(enabled = idx < sessionSongs.lastIndex, onClick = {
+                                                val cur = activeSession ?: return@IconButton
+                                                val mutable = cur.songIds.toMutableList()
+                                                val moved = mutable.removeAt(idx)
+                                                mutable.add(idx + 1, moved)
+                                                sessions = sessions.map { if (it.id == cur.id) it.copy(songIds = mutable) else it }
+                                                SessionStore.saveSessions(context, sessions, activeSessionId)
+                                            }) { Icon(Icons.Rounded.KeyboardArrowDown, contentDescription = "Move Down") }
                                         }
-                                    ) { Icon(Icons.Rounded.KeyboardArrowDown, contentDescription = "Move Down") }
+                                    }
+                                }
+                            }
+                        }
+
+                        3 -> {
+                            val allDetectedFolders = remember(rawAllSongs) {
+                                rawAllSongs.groupBy { it.folderPath }
+                                    .map { (path, list) -> Triple(path, list.firstOrNull()?.folderName ?: "Folder", list.size) }
+                                    .sortedBy { it.second.lowercase() }
+                            }
+                            LazyColumn(
+                                contentPadding = PaddingValues(16.dp),
+                                verticalArrangement = Arrangement.spacedBy(12.dp)
+                            ) {
+                                item {
+                                    Text("Appearance & Theme", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                                    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
+                                        Text("Dynamic Cover Art Colors", modifier = Modifier.weight(1f))
+                                        Switch(checked = dynamicThemeEnabled, onCheckedChange = { dynamicThemeEnabled = it })
+                                    }
+                                    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
+                                        Text("Dark Mode", modifier = Modifier.weight(1f))
+                                        Switch(checked = isDarkMode, onCheckedChange = { isDarkMode = it })
+                                    }
+                                    HorizontalDivider(modifier = Modifier.padding(vertical = 8.dp))
+                                    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text("Music Library Folders", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                                            Text(if (allowedFolders.isEmpty()) "Showing all folders (${rawAllSongs.size} tracks)" else "Showing ${allowedFolders.size} selected folder(s)", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                        }
+                                        if (allowedFolders.isNotEmpty()) {
+                                            TextButton(onClick = {
+                                                allowedFolders = emptySet()
+                                                SessionStore.saveAllowedFolders(context, emptySet())
+                                                sessions = sessions.map { if (it.isLibrary) it.copy(songIds = rawAllSongs.map { s -> s.id }) else it }
+                                            }) { Text("Show All") }
+                                        }
+                                    }
+                                }
+                                items(allDetectedFolders) { (path, name, count) ->
+                                    val isChecked = allowedFolders.isEmpty() || allowedFolders.contains(path)
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clip(RoundedCornerShape(14.dp))
+                                            .background(MaterialTheme.colorScheme.surfaceContainerLow)
+                                            .clickable {
+                                                val currentSet = if (allowedFolders.isEmpty()) allDetectedFolders.map { it.first }.toSet() else allowedFolders
+                                                val nextSet = if (currentSet.contains(path)) currentSet - path else currentSet + path
+                                                allowedFolders = nextSet
+                                                SessionStore.saveAllowedFolders(context, nextSet)
+                                                val filteredIds = if (nextSet.isEmpty()) rawAllSongs.map { it.id } else rawAllSongs.filter { nextSet.contains(it.folderPath) }.map { it.id }
+                                                sessions = sessions.map { if (it.isLibrary) it.copy(songIds = filteredIds) else it }
+                                            }
+                                            .padding(12.dp)
+                                    ) {
+                                        Checkbox(checked = isChecked, onCheckedChange = null)
+                                        Spacer(Modifier.width(8.dp))
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(name, fontWeight = FontWeight.SemiBold)
+                                            Text("$count songs • $path", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                        }
+                                    }
                                 }
                             }
                         }
                     }
                 }
             }
-        }
-    }
-    if (showNowPlayingSheet && currentSong != null) {
-        ModalBottomSheet(onDismissRequest = { showNowPlayingSheet = false }) {
-            Column(
-                horizontalAlignment = Alignment.CenterHorizontally,
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 12.dp)
-            ) {
-                Text(activeSession?.name ?: "Now Playing", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
-                Spacer(Modifier.height(16.dp))
-                AsyncImage(
-                    model = currentSong.albumArtUri,
-                    contentDescription = null,
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier.size(260.dp).clip(RoundedCornerShape(28.dp)).background(MaterialTheme.colorScheme.primaryContainer)
-                )
-                Spacer(Modifier.height(20.dp))
-                Text(currentSong.title, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Text("${currentSong.artist} • ${currentSong.album}", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Spacer(Modifier.height(16.dp))
-
-                Slider(
-                    value = currentPosMs.toFloat(),
-                    onValueChange = { controller?.seekTo(it.toLong()) },
-                    valueRange = 0f..(durationMs.coerceAtLeast(1L).toFloat())
-                )
-
-                Row(
-                    horizontalArrangement = Arrangement.SpaceEvenly,
-                    verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp)
+            if (showNowPlayingSheet && currentSong != null) {
+                ModalBottomSheet(
+                    onDismissRequest = { showNowPlayingSheet = false },
+                    containerColor = MaterialTheme.colorScheme.surface
                 ) {
-                    IconButton(onClick = { controller?.seekToPrevious() }) { Icon(Icons.Rounded.SkipPrevious, contentDescription = null, modifier = Modifier.size(36.dp)) }
-                    FilledIconButton(
-                        onClick = { if (isPlaying) controller?.pause() else controller?.play() },
-                        modifier = Modifier.size(64.dp)
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .background(Brush.verticalGradient(listOf(MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f), Color.Transparent)))
+                            .padding(horizontal = 24.dp, vertical = 8.dp)
                     ) {
-                        Icon(if (isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow, contentDescription = null, modifier = Modifier.size(36.dp))
-                    }
-                    IconButton(onClick = { controller?.seekToNext() }) { Icon(Icons.Rounded.SkipNext, contentDescription = null, modifier = Modifier.size(36.dp)) }
-                }
+                        Text(activeSession?.name ?: "Now Playing", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
+                        Spacer(Modifier.height(18.dp))
+                        AsyncImage(
+                            model = currentSong.albumArtUri,
+                            contentDescription = null,
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier.size(290.dp).clip(RoundedCornerShape(24.dp)).background(MaterialTheme.colorScheme.primaryContainer)
+                        )
+                        Spacer(Modifier.height(24.dp))
+                        Text(currentSong.title, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Spacer(Modifier.height(4.dp))
+                        Text(currentSong.artist, style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Spacer(Modifier.height(20.dp))
 
-                val speed = activeSession?.playbackSpeed ?: 1.0f
-                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
-                    Text("Speed: ${String.format("%.2fx", speed)}", style = MaterialTheme.typography.labelMedium, modifier = Modifier.width(84.dp))
-                    Slider(
-                        value = speed,
-                        onValueChange = { newSpeed ->
-                            controller?.playbackParameters = PlaybackParameters(newSpeed, newSpeed)
-                            sessions = sessions.map { if (it.id == activeSessionId) it.copy(playbackSpeed = newSpeed) else it }
-                        },
-                        onValueChangeFinished = { SessionStore.saveSessions(context, sessions, activeSessionId) },
-                        valueRange = 0.5f..2.0f,
-                        modifier = Modifier.weight(1f)
-                    )
-                    TextButton(onClick = {
-                        controller?.playbackParameters = PlaybackParameters(1.0f, 1.0f)
-                        sessions = sessions.map { if (it.id == activeSessionId) it.copy(playbackSpeed = 1.0f) else it }
-                        SessionStore.saveSessions(context, sessions, activeSessionId)
-                    }) { Text("Reset") }
+                        val curRepeat = activeSession?.repeatMode ?: 0
+                        val curShuffle = activeSession?.isShuffle ?: false
+                        Row(
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            IconButton(onClick = { cycleRepeat() }) {
+                                Icon(
+                                    imageVector = if (curRepeat == 2) Icons.Rounded.RepeatOne else Icons.Rounded.Repeat,
+                                    contentDescription = "Repeat",
+                                    tint = if (curRepeat > 0) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            IconButton(onClick = { controller?.seekToPrevious() }) {
+                                Icon(Icons.Rounded.SkipPrevious, contentDescription = null, modifier = Modifier.size(34.dp))
+                            }
+                            FilledIconButton(
+                                onClick = { if (isPlaying) controller?.pause() else controller?.play() },
+                                shape = CircleShape,
+                                modifier = Modifier.size(68.dp)
+                            ) {
+                                Icon(if (isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow, contentDescription = null, modifier = Modifier.size(36.dp))
+                            }
+                            IconButton(onClick = { controller?.seekToNext() }) {
+                                Icon(Icons.Rounded.SkipNext, contentDescription = null, modifier = Modifier.size(34.dp))
+                            }
+                            IconButton(onClick = { toggleShuffle() }) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Shuffle,
+                                    contentDescription = "Shuffle",
+                                    tint = if (curShuffle) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                        Spacer(Modifier.height(12.dp))
+                        Slider(
+                            value = currentPosMs.toFloat(),
+                            onValueChange = { controller?.seekTo(it.toLong()) },
+                            valueRange = 0f..(durationMs.coerceAtLeast(1L).toFloat())
+                        )
+                        Row(modifier = Modifier.fillMaxWidth()) {
+                            Text(formatDurationMs(currentPosMs), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Spacer(Modifier.weight(1f))
+                            Text("-${formatDurationMs((durationMs - currentPosMs).coerceAtLeast(0L))}", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+
+                        Spacer(Modifier.height(8.dp))
+                        Text(currentSong.formatInfo, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Spacer(Modifier.height(16.dp))
+
+                        Row(
+                            horizontalArrangement = Arrangement.SpaceEvenly,
+                            modifier = Modifier.fillMaxWidth().padding(bottom = 16.dp)
+                        ) {
+                            IconButton(onClick = { showSpeedDialog = true }) {
+                                Icon(Icons.Rounded.Speed, contentDescription = "Playback Speed")
+                            }
+                            IconButton(onClick = { showSleepDialog = true }) {
+                                Icon(
+                                    Icons.Rounded.Bedtime,
+                                    contentDescription = "Sleep Timer",
+                                    tint = if (sleepTimerMinutesLeft > 0) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            IconButton(onClick = { showNowPlayingSheet = false; selectedTab = 2 }) {
+                                Icon(Icons.Rounded.QueueMusic, contentDescription = "Open Queue")
+                            }
+                        }
+                    }
                 }
-                Spacer(Modifier.height(24.dp))
+            }
+            if (showSpeedDialog) {
+                val speed = activeSession?.playbackSpeed ?: 1.0f
+                AlertDialog(
+                    onDismissRequest = { showSpeedDialog = false },
+                    title = { Text("Playback Speed: ${String.format("%.2fx", speed)}") },
+                    text = {
+                        Slider(
+                            value = speed,
+                            onValueChange = { newSpeed ->
+                                controller?.playbackParameters = PlaybackParameters(newSpeed, newSpeed)
+                                sessions = sessions.map { if (it.id == activeSessionId) it.copy(playbackSpeed = newSpeed) else it }
+                            },
+                            onValueChangeFinished = { SessionStore.saveSessions(context, sessions, activeSessionId) },
+                            valueRange = 0.5f..2.0f
+                        )
+                    },
+                    confirmButton = { TextButton(onClick = { showSpeedDialog = false }) { Text("Done") } },
+                    dismissButton = {
+                        TextButton(onClick = {
+                            controller?.playbackParameters = PlaybackParameters(1.0f, 1.0f)
+                            sessions = sessions.map { if (it.id == activeSessionId) it.copy(playbackSpeed = 1.0f) else it }
+                            SessionStore.saveSessions(context, sessions, activeSessionId)
+                        }) { Text("Reset 1.0x") }
+                    }
+                )
+            }
+
+            if (showSleepDialog) {
+                AlertDialog(
+                    onDismissRequest = { showSleepDialog = false },
+                    title = { Text(if (sleepTimerMinutesLeft > 0) "Sleep Timer ($sleepTimerMinutesLeft min left)" else "Sleep Timer") },
+                    text = {
+                        Column {
+                            listOf(15, 30, 45, 60).forEach { mins ->
+                                TextButton(onClick = { sleepTimerMinutesLeft = mins; showSleepDialog = false }, modifier = Modifier.fillMaxWidth()) {
+                                    Text("$mins minutes", modifier = Modifier.fillMaxWidth())
+                                }
+                            }
+                        }
+                    },
+                    confirmButton = {
+                        if (sleepTimerMinutesLeft > 0) {
+                            TextButton(onClick = { sleepTimerMinutesLeft = 0; showSleepDialog = false }) { Text("Turn Off") }
+                        }
+                    },
+                    dismissButton = { TextButton(onClick = { showSleepDialog = false }) { Text("Close") } }
+                )
+            }
+
+            if (showNewSessionDialog) {
+                var newName by remember { mutableStateOf("") }
+                AlertDialog(
+                    onDismissRequest = { showNewSessionDialog = false },
+                    title = { Text("New Playlist Session") },
+                    text = { OutlinedTextField(value = newName, onValueChange = { newName = it }, placeholder = { Text("e.g., Late Night Drive") }, singleLine = true) },
+                    confirmButton = {
+                        TextButton(onClick = {
+                            val clean = newName.trim().ifEmpty { "Playlist ${sessions.size}" }
+                            val created = PlaylistSession(id = "pl-${System.currentTimeMillis()}", name = clean)
+                            sessions = sessions + created
+                            activeSessionId = created.id
+                            SessionStore.saveSessions(context, sessions, activeSessionId)
+                            showNewSessionDialog = false
+                        }) { Text("Create") }
+                    },
+                    dismissButton = { TextButton(onClick = { showNewSessionDialog = false }) { Text("Cancel") } }
+                )
+            }
+
+            songToAddToSession?.let { song ->
+                val customPlaylists = sessions.filter { !it.isLibrary }
+                AlertDialog(
+                    onDismissRequest = { songToAddToSession = null },
+                    title = { Text("Add \"${song.title}\" to...") },
+                    text = {
+                        Column {
+                            customPlaylists.forEach { target ->
+                                TextButton(
+                                    onClick = {
+                                        if (!target.songIds.contains(song.id)) {
+                                            sessions = sessions.map { if (it.id == target.id) it.copy(songIds = it.songIds + song.id) else it }
+                                            SessionStore.saveSessions(context, sessions, activeSessionId)
+                                        }
+                                        songToAddToSession = null
+                                    },
+                                    modifier = Modifier.fillMaxWidth()
+                                ) { Text(target.name, modifier = Modifier.fillMaxWidth()) }
+                            }
+                        }
+                    },
+                    confirmButton = { TextButton(onClick = { songToAddToSession = null }) { Text("Close") } }
+                )
             }
         }
-    }
-    if (showNewSessionDialog) {
-        var newName by remember { mutableStateOf("") }
-        AlertDialog(
-            onDismissRequest = { showNewSessionDialog = false },
-            title = { Text("New Playlist Session") },
-            text = { OutlinedTextField(value = newName, onValueChange = { newName = it }, placeholder = { Text("e.g., Late Night Drive") }, singleLine = true) },
-            confirmButton = {
-                TextButton(onClick = {
-                    val clean = newName.trim().ifEmpty { "Playlist ${sessions.size}" }
-                    val created = PlaylistSession(id = "pl-${System.currentTimeMillis()}", name = clean)
-                    sessions = sessions + created
-                    activeSessionId = created.id
-                    SessionStore.saveSessions(context, sessions, activeSessionId)
-                    showNewSessionDialog = false
-                }) { Text("Create") }
-            },
-            dismissButton = { TextButton(onClick = { showNewSessionDialog = false }) { Text("Cancel") } }
-        )
-    }
-
-    songToAddToSession?.let { song ->
-        val customPlaylists = sessions.filter { !it.isLibrary }
-        AlertDialog(
-            onDismissRequest = { songToAddToSession = null },
-            title = { Text("Add \"${song.title}\" to...") },
-            text = {
-                Column {
-                    customPlaylists.forEach { target ->
-                        TextButton(
-                            onClick = {
-                                if (!target.songIds.contains(song.id)) {
-                                    sessions = sessions.map { if (it.id == target.id) it.copy(songIds = it.songIds + song.id) else it }
-                                    SessionStore.saveSessions(context, sessions, activeSessionId)
-                                }
-                                songToAddToSession = null
-                            },
-                            modifier = Modifier.fillMaxWidth()
-                        ) { Text(target.name, modifier = Modifier.fillMaxWidth()) }
-                    }
-                }
-            },
-            confirmButton = { TextButton(onClick = { songToAddToSession = null }) { Text("Close") } }
-        )
     }
 }
