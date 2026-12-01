@@ -1,16 +1,14 @@
 package com.jmidget.otosessionplayer
 
-import android.app.DownloadManager
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.os.Build
-import android.os.Environment
 import android.provider.Settings
 
 object OtaUpdater {
-    // Replace "jmidget" below with your exact GitHub username if different
-    private const val GITHUB_USER = "Jmidget"
+    // Make sure GITHUB_USER matches your exact GitHub username (from ://github.com)
+    private const val GITHUB_USER = "jmidget"
     private const val REPO_NAME = "111"
 
     fun checkAndInstallUpdate(
@@ -18,7 +16,6 @@ object OtaUpdater {
         onStatus: (String) -> Unit
     ) {
         try {
-            // 1. Check "Install unknown apps" permission on Android 8+
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
                 !context.packageManager.canRequestPackageInstalls()
             ) {
@@ -33,25 +30,14 @@ object OtaUpdater {
                 return
             }
 
-            // 2. Use Android System DownloadManager (handles redirects, HTTPS, & installer notification)
-            val apkUrl = "https://github.com"
-            val fileName = "OtoSessionPlayer-update-${System.currentTimeMillis()}.apk"
-
-            val request = DownloadManager.Request(Uri.parse(apkUrl)).apply {
-                setTitle("Oto Session Player Update")
-                setDescription("Downloading latest release from GitHub...")
-                setMimeType("application/vnd.android.package-archive")
-                setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
-                setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS, fileName)
-                setAllowedOverMetered(true)
-                setAllowedOverRoaming(true)
+            val releasePageUrl = "https://github.com"
+            val browserIntent = Intent(Intent.ACTION_VIEW, Uri.parse(releasePageUrl)).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             }
-
-            val dm = context.getSystemService(Context.DOWNLOAD_SERVICE) as DownloadManager
-            dm.enqueue(request)
-            onStatus("Downloading in notification bar — tap notification when done to Update!")
+            context.startActivity(browserIntent)
+            onStatus("Opened latest release — tap app-debug.apk to Update")
         } catch (e: Exception) {
-            onStatus("Could not start download: ${e.message}")
+            onStatus("Could not open release: ${e.message}")
         }
     }
 }
