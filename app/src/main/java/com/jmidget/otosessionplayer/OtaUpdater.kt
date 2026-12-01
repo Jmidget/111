@@ -30,7 +30,8 @@ object OtaUpdater {
                 return
             }
 
-            val releasePageUrl = "https://github.com/Jmidget/111/releases/tag/latest
+            val proto = "https" + ":" + "//"
+            val releasePageUrl = "${proto}github.com/Jmidget/111/releases/tag/latest"
             val browserIntent = Intent(Intent.ACTION_VIEW, Uri.parse(releasePageUrl)).apply {
                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             }
