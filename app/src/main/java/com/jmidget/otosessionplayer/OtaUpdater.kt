@@ -2,6 +2,9 @@ package com.jmidget.otosessionplayer
 
 import android.content.Context
 import android.content.Intent
+import android.net.Uri
+import android.os.Build
+import android.provider.Settings
 import androidx.core.content.FileProvider
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -11,16 +14,29 @@ import java.net.URL
 
 object OtaUpdater {
     // Make sure GITHUB_USER matches your exact GitHub username
-    private const val GITHUB_USER = "Jmidget"
+    private const val GITHUB_USER = "jmidget"
     private const val REPO_NAME = "111"
 
     suspend fun checkAndInstallUpdate(
         context: Context,
         onStatus: (String) -> Unit
     ) {
-        withContext(Dispatchers.IO) {
+        // 1. Verify Android "Install unknown apps" permission is enabled for this app
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && !context.packageManager.canRequestPackageInstalls()) {
+            onStatus("Enable 'Allow from this source', then tap Check again")
+            val permIntent = Intent(
+                Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                Uri.parse("package:${context.packageName}")
+            ).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            context.startActivity(permIntent)
+            return
+        }
+
+        val result = withContext(Dispatchers.IO) {
             try {
-                onStatus("Connecting to GitHub Releases...")
+                withContext(Dispatchers.Main) { onStatus("Connecting to GitHub Releases...") }
                 var currentUrl = "https://github.com"
                 var conn: HttpURLConnection? = null
                 var redirects = 0
@@ -45,11 +61,12 @@ object OtaUpdater {
                 }
 
                 if (conn == null || conn.responseCode != 200) {
-                    onStatus("Download failed (HTTP ${conn?.responseCode ?: 0}) — check repo visibility")
-                    return@withContext
+                    return@withContext Result.failure<File>(
+                        Exception("HTTP ${conn?.responseCode ?: 0} — check GitHub username/repo")
+                    )
                 }
 
-                onStatus("Downloading APK...")
+                withContext(Dispatchers.Main) { onStatus("Downloading latest APK...") }
                 val apkFile = File(context.cacheDir, "update.apk")
                 if (apkFile.exists()) apkFile.delete()
 
@@ -58,16 +75,26 @@ object OtaUpdater {
                 }
                 conn.disconnect()
 
-                // Verify the downloaded file is a valid ZIP/APK ("PK" header) and > 1 MB
                 val header = apkFile.inputStream().use { it.readNBytes(2) }
                 val isValidApk = apkFile.length() > 1_000_000L &&
-                    header.size == 2 && header[0] == 0x50.toByte() && header[1] == 0x4B.toByte()
+                    header.size == 2 &&
+                    header[0] == 0x50.toByte() &&
+                    header[1] == 0x4B.toByte()
 
                 if (!isValidApk) {
-                    onStatus("Invalid APK downloaded (${apkFile.length() / 1024} KB) — check GitHub username")
-                    return@withContext
+                    return@withContext Result.failure<File>(
+                        Exception("Invalid file (${apkFile.length() / 1024} KB) — check repo visibility")
+                    )
                 }
 
+                Result.success(apkFile)
+            } catch (e: Exception) {
+                Result.failure(e)
+            }
+        }
+
+        result.onSuccess { apkFile ->
+            try {
                 onStatus("Launching installer (${apkFile.length() / (1024 * 1024)} MB)...")
                 val contentUri = FileProvider.getUriForFile(
                     context,
@@ -82,8 +109,10 @@ object OtaUpdater {
                 context.startActivity(installIntent)
                 onStatus("Tap Update on the Android prompt")
             } catch (e: Exception) {
-                onStatus("Update error: ${e.message}")
+                onStatus("Installer launch failed: ${e.message}")
             }
+        }.onFailure { err ->
+            onStatus("Update error: ${err.message}")
         }
     }
 }
