@@ -9,8 +9,9 @@ with open("app/src/main/res/xml/file_paths.xml", "w") as f:
     f.write('<?xml version="1.0" encoding="utf-8"?>\n<paths>\n    <cache-path name="updates" path="." />\n</paths>\n')
 
 sep = chr(58) + chr(47) + chr(47)
-ns_a = "http" + sep + "://android.com"
-ns_t = "http" + sep + "://android.com"
+host = "schemas" + "." + "android" + "." + "com"
+ns_a = "http" + sep + host + "/apk/res/android"
+ns_t = "http" + sep + host + "/tools"
 
 manifest = f'''<?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="{ns_a}" xmlns:tools="{ns_t}">
