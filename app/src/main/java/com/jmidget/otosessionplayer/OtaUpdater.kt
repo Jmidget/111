@@ -8,7 +8,7 @@ import android.provider.Settings
 
 object OtaUpdater {
     // Make sure GITHUB_USER matches your exact GitHub username (from ://github.com)
-    private const val GITHUB_USER = "jmidget"
+    private const val GITHUB_USER = "Jmidget"
     private const val REPO_NAME = "111"
 
     fun checkAndInstallUpdate(
