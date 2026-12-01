@@ -171,7 +171,7 @@ fun SongRowItem(
                 overflow = TextOverflow.Ellipsis
             )
             Text(
-                text = "${song.artist} • ${song.album}",
+                text = "${song.artist} • ${formatDurationMs(song.durationMs)}",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 maxLines = 1,
