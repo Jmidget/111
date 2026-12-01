@@ -33,7 +33,7 @@ data class PlaylistSession(
     val positionMs: Long = 0L,
     val playbackSpeed: Float = 1.0f,
     val isShuffle: Boolean = false,
-    val repeatMode: Int = 0
+    val repeatMode: Int = 0,
     val queueOrderIds: List<Long> = emptyList()
 )
 
