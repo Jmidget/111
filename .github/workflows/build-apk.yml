@@ -72,12 +72,15 @@ jobs:
                       android:resource="@xml/automotive_app_desc" />
                   <provider
                       android:name="androidx.core.content.FileProvider"
-                      android:authorities="${{applicationId}}.fileprovider"
+                      android:authorities="com.jmidget.otosessionplayer.fileprovider"
                       android:exported="false"
                       android:grantUriPermissions="true">
                       <meta-data
                           android:name="android.support.FILE_PROVIDER_PATHS"
                           android:resource="@xml/file_paths" />
+                  </provider>
+                  <activity
+                      android:name=".MainActivity"
                   </provider>
                   <activity
                       android:name=".MainActivity"
