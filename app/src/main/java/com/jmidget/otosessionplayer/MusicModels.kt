@@ -1,8 +1,8 @@
 package com.jmidget.otosessionplayer
 
-import android.media.MediaMetadataRetriever
 import android.content.ContentUris
 import android.content.Context
+import android.media.MediaMetadataRetriever
 import android.net.Uri
 import android.provider.MediaStore
 import org.json.JSONArray
@@ -104,7 +104,6 @@ object MusicRepository {
         }
         return songs.sortedBy { it.title.lowercase() }
     }
-
     fun extractEmbeddedLyrics(context: Context, songUri: Uri): String? {
         return try {
             context.contentResolver.openInputStream(songUri)?.use { stream ->
@@ -169,7 +168,6 @@ object MusicRepository {
         }
     }
 }
-
 object SessionStore {
     private const val PREFS_NAME = "oto_session_prefs"
     private const val KEY_SESSIONS = "sessions_json"
