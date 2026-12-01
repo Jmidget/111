@@ -97,6 +97,49 @@ fun OtoSessionApp() {
     var showLyricsSheet by remember { mutableStateOf(false) }
     var currentLyricsText by remember { mutableStateOf<String?>(null) }
 
+    var songsPendingDelete by remember { mutableStateOf<List<Song>>(emptyList()) }
+    val deleteRequestLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.StartIntentSenderForResult()
+    ) { result ->
+        if (result.resultCode == android.app.Activity.RESULT_OK) {
+            val deletedIds = songsPendingDelete.map { it.id }.toSet()
+            rawAllSongs = rawAllSongs.filterNot { deletedIds.contains(it.id) }
+            sessions = sessions.map { s ->
+                s.copy(songIds = s.songIds.filterNot { deletedIds.contains(it) })
+            }
+            SessionStore.saveSessions(context, sessions, activeSessionId)
+            selectedSongIds = emptySet()
+        }
+        songsPendingDelete = emptyList()
+    }
+
+    fun requestDeleteSongs(targets: List<Song>) {
+        if (targets.isEmpty()) return
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            songsPendingDelete = targets
+            val pi = android.provider.MediaStore.createDeleteRequest(
+                context.contentResolver,
+                targets.map { it.contentUri }
+            )
+            deleteRequestLauncher.launch(
+                androidx.activity.result.IntentSenderRequest.Builder(pi.intentSender).build()
+            )
+        } else {
+            val deletedIds = mutableSetOf<Long>()
+            targets.forEach { song ->
+                try {
+                    if (context.contentResolver.delete(song.contentUri, null, null) > 0) {
+                        deletedIds.add(song.id)
+                    }
+                } catch (_: Exception) {}
+            }
+            rawAllSongs = rawAllSongs.filterNot { deletedIds.contains(it.id) }
+            sessions = sessions.map { s -> s.copy(songIds = s.songIds.filterNot { deletedIds.contains(it) }) }
+            SessionStore.saveSessions(context, sessions, activeSessionId)
+            selectedSongIds = emptySet()
+        }
+    }
+    
     var controller by remember { mutableStateOf<MediaController?>(null) }
     var isPlaying by remember { mutableStateOf(false) }
     var currentPosMs by remember { mutableLongStateOf(0L) }
@@ -251,25 +294,26 @@ fun OtoSessionApp() {
         sessions = sessions.map { if (it.id == cur.id) it.copy(isShuffle = nextShuffle) else it }
         SessionStore.saveSessions(context, sessions, activeSessionId)
 
-        if (liveQueueIds.size > 1) {
-            val activeId = currentSongId ?: liveQueueIds.first()
-            val remaining = liveQueueIds.filter { it != activeId }
-            val newOrderIds = if (nextShuffle) {
-                listOf(activeId) + remaining.shuffled()
+        if (liveQueueIds.size > 1 && mc.mediaItemCount > 1) {
+            val curIdx = mc.currentMediaItemIndex.coerceIn(0, liveQueueIds.lastIndex)
+            val activeId = liveQueueIds[curIdx]
+            val others = liveQueueIds.filterIndexed { index, _ -> index != curIdx }
+            val reorderedUpcoming = if (nextShuffle) {
+                others.shuffled()
             } else {
-                // Restore original session order with current song placed at its natural spot
-                val baseIds = cur.songIds.filter { liveQueueIds.contains(it) }
-                if (baseIds.isNotEmpty()) baseIds else liveQueueIds
+                val baseOrder = cur.songIds.filter { it != activeId && liveQueueIds.contains(it) }
+                baseOrder.ifEmpty { others }
             }
-            liveQueueIds = newOrderIds
-            val newStartIdx = newOrderIds.indexOf(activeId).coerceAtLeast(0)
-            val resumePos = mc.currentPosition.coerceAtLeast(0L)
-            val wasPlaying = mc.isPlaying
-            val items = newOrderIds.mapNotNull { songMap[it] }.map { buildMediaItemForSong(it) }
-            mc.shuffleModeEnabled = false
-            mc.setMediaItems(items, newStartIdx, resumePos)
-            mc.prepare()
-            if (wasPlaying) mc.play()
+
+            if (curIdx + 1 < mc.mediaItemCount) {
+                mc.removeMediaItems(curIdx + 1, mc.mediaItemCount)
+            }
+            if (curIdx > 0) {
+                mc.removeMediaItems(0, curIdx)
+            }
+            val upcomingItems = reorderedUpcoming.mapNotNull { songMap[it] }.map { buildMediaItemForSong(it) }
+            mc.addMediaItems(upcomingItems)
+            liveQueueIds = listOf(activeId) + reorderedUpcoming
         }
     }
 
@@ -281,8 +325,12 @@ fun OtoSessionApp() {
             activeSession?.let { playQueueInSession(it, songsToAdd, 0) }
             return
         }
-        liveQueueIds = liveQueueIds + addedIds
-        songsToAdd.forEach { s -> mc.addMediaItem(buildMediaItemForSong(s)) }
+        val curIdx = mc.currentMediaItemIndex.coerceIn(0, liveQueueIds.lastIndex)
+        val insertIdx = curIdx + 1
+        val mutable = liveQueueIds.toMutableList()
+        mutable.addAll(insertIdx, addedIds)
+        liveQueueIds = mutable
+        mc.addMediaItems(insertIdx, songsToAdd.map { buildMediaItemForSong(it) })
     }
 
     fun cycleRepeat() {
@@ -328,31 +376,52 @@ fun OtoSessionApp() {
                             ) {
                                 Row(
                                     verticalAlignment = Alignment.CenterVertically,
-                                    modifier = Modifier.fillMaxSize().padding(horizontal = 8.dp)
+                                    modifier = Modifier.fillMaxSize().padding(horizontal = 6.dp)
                                 ) {
                                     IconButton(onClick = { selectedSongIds = emptySet() }) {
                                         Icon(Icons.Rounded.Close, contentDescription = "Cancel Selection")
                                     }
-                                    Text("${selectedSongIds.size} selected", fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
-                                    TextButton(onClick = {
-                                        selectedSongIds = visibleLibrarySongs.map { it.id }.toSet()
-                                    }) { Text("All") }
-                                    
-                                    TextButton(onClick = {
-                                        val chosen = selectedSongIds.mapNotNull { songMap[it] }
-                                        addSongsToLiveQueue(chosen)
-                                        selectedSongIds = emptySet()
-                                    }) { Text("+Queue") }
-                                    
-                                    FilledTonalButton(
+                                    Text(
+                                        text = "${selectedSongIds.size}",
+                                        style = MaterialTheme.typography.titleMedium,
+                                        fontWeight = FontWeight.Bold,
+                                        maxLines = 1,
+                                        modifier = Modifier.padding(end = 4.dp)
+                                    )
+                                    Spacer(Modifier.weight(1f))
+                                    TextButton(
+                                        onClick = { selectedSongIds = visibleLibrarySongs.map { it.id }.toSet() },
+                                        contentPadding = PaddingValues(horizontal = 8.dp)
+                                    ) { Text("All", maxLines = 1) }
+                                    TextButton(
                                         onClick = {
-                                            songsPendingPlaylistAdd = selectedSongIds.mapNotNull { songMap[it] }
+                                            val chosen = selectedSongIds.mapNotNull { songMap[it] }
+                                            addSongsToLiveQueue(chosen)
+                                            selectedSongIds = emptySet()
                                         },
-                                        shape = CircleShape
-                                    ) {
-                                        Icon(Icons.Rounded.PlaylistAdd, contentDescription = null, modifier = Modifier.size(18.dp))
-                                        Spacer(Modifier.width(4.dp))
-                                        Text("Add")
+                                        contentPadding = PaddingValues(horizontal = 8.dp)
+                                    ) { Text("+Queue", maxLines = 1) }
+                                    IconButton(onClick = {
+                                        songsPendingPlaylistAdd = selectedSongIds.mapNotNull { songMap[it] }
+                                    }) {
+                                        Icon(Icons.Rounded.PlaylistAdd, contentDescription = "Add to Playlist")
+                                    }
+                                    IconButton(onClick = {
+                                        val chosen = selectedSongIds.mapNotNull { songMap[it] }
+                                        val openedPl = sessions.firstOrNull { it.id == viewingPlaylistId && !it.isLibrary }
+                                        if (selectedTab == 2 && openedPl != null) {
+                                            val removeSet = selectedSongIds
+                                            sessions = sessions.map {
+                                                if (it.id == openedPl.id) it.copy(songIds = it.songIds.filterNot { id -> removeSet.contains(id) })
+                                                else it
+                                            }
+                                            SessionStore.saveSessions(context, sessions, activeSessionId)
+                                            selectedSongIds = emptySet()
+                                        } else {
+                                            requestDeleteSongs(chosen)
+                                        }
+                                    }) {
+                                        Icon(Icons.Rounded.Delete, contentDescription = "Delete Selected", tint = MaterialTheme.colorScheme.error)
                                     }
                                 }
                             }
@@ -544,8 +613,7 @@ fun OtoSessionApp() {
                                     },
                                     onPlaySession = { session ->
                                         switchPlaylistSession(session)
-                                        val songs = session.songIds.mapNotNull { songMap[it] }
-                                        if (songs.isNotEmpty()) playQueueInSession(session, songs, 0, 0L, autoPlay = true)
+                                        controller?.play()
                                     },
                                     onCreateNewPlaylist = { showNewSessionDialog = true }
                                 )
@@ -561,21 +629,32 @@ fun OtoSessionApp() {
                                         IconButton(onClick = { viewingPlaylistId = null }) {
                                             Icon(Icons.Rounded.ArrowBack, contentDescription = "Back to Playlists")
                                         }
-                                        Text(
-                                            text = "${openedPlaylist.name} (${playlistSongs.size})",
-                                            style = MaterialTheme.typography.titleMedium,
-                                            fontWeight = FontWeight.Bold,
-                                            modifier = Modifier.weight(1f)
-                                        )
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(
+                                                text = "${openedPlaylist.name} (${playlistSongs.size})",
+                                                style = MaterialTheme.typography.titleMedium,
+                                                fontWeight = FontWeight.Bold
+                                            )
+                                            if (openedPlaylist.positionMs > 0L && playlistSongs.isNotEmpty()) {
+                                                val savedTrack = playlistSongs.getOrNull(openedPlaylist.currentIndex)?.title ?: ""
+                                                Text(
+                                                    text = "Resume: $savedTrack (${formatDurationMs(openedPlaylist.positionMs)})",
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = MaterialTheme.colorScheme.primary,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                            }
+                                        }
                                         FilledTonalButton(onClick = {
                                             if (playlistSongs.isNotEmpty()) {
-                                                activeSessionId = openedPlaylist.id
-                                                playQueueInSession(openedPlaylist, playlistSongs, 0)
+                                                switchPlaylistSession(openedPlaylist)
+                                                controller?.play()
                                             }
                                         }) {
                                             Icon(Icons.Rounded.PlayArrow, contentDescription = null, modifier = Modifier.size(18.dp))
                                             Spacer(Modifier.width(4.dp))
-                                            Text("Play All")
+                                            Text(if (openedPlaylist.positionMs > 0L) "Resume" else "Play")
                                         }
                                     }
                                     if (playlistSongs.isEmpty()) {
@@ -586,10 +665,27 @@ fun OtoSessionApp() {
                                         SongsWithFastScroller(
                                             songs = playlistSongs,
                                             currentSongId = currentSongId,
+                                            selectedSongIds = selectedSongIds,
                                             onSongClick = { idx ->
-                                                activeSessionId = openedPlaylist.id
-                                                playQueueInSession(openedPlaylist, playlistSongs, idx)
+                                                if (selectedSongIds.isNotEmpty()) {
+                                                    toggleSongSelection(playlistSongs[idx].id)
+                                                } else {
+                                                    val mc = controller
+                                                    val snapshotted = sessions.map { s ->
+                                                        if (s.id == activeSessionId && mc != null) {
+                                                            s.copy(
+                                                                currentIndex = mc.currentMediaItemIndex.coerceAtLeast(0),
+                                                                positionMs = mc.currentPosition.coerceAtLeast(0L)
+                                                            )
+                                                        } else s
+                                                    }
+                                                    sessions = snapshotted
+                                                    activeSessionId = openedPlaylist.id
+                                                    SessionStore.saveSessions(context, snapshotted, openedPlaylist.id)
+                                                    playQueueInSession(openedPlaylist, playlistSongs, idx)
+                                                }
                                             },
+                                            onSongLongClick = { song -> toggleSongSelection(song.id) },
                                             onAddToSessionClick = { song -> songsPendingPlaylistAdd = listOf(song) }
                                         )
                                     }
@@ -749,47 +845,40 @@ fun OtoSessionApp() {
                         Spacer(Modifier.height(10.dp))
                         
                         Row(
-                            horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
+                            horizontalArrangement = Arrangement.SpaceEvenly,
+                            verticalAlignment = Alignment.CenterVertically,
                             modifier = Modifier.fillMaxWidth().padding(bottom = 12.dp)
                         ) {
-                            FilledTonalButton(
-                                onClick = { showSleepDialog = true },
-                                shape = CircleShape,
-                                contentPadding = PaddingValues(horizontal = 12.dp)
-                            ) {
-                                Icon(Icons.Rounded.Bedtime, contentDescription = null, modifier = Modifier.size(16.dp))
-                                Spacer(Modifier.width(4.dp))
-                                Text(if (sleepTimerMinutesLeft > 0) "${sleepTimerMinutesLeft}m" else "Sleep", style = MaterialTheme.typography.labelMedium)
+                            IconButton(onClick = { showSleepDialog = true }) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Bedtime,
+                                    contentDescription = "Sleep Timer",
+                                    tint = if (sleepTimerMinutesLeft > 0) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+                                )
                             }
-                            FilledTonalButton(
-                                onClick = { showLiveQueueSheet = true },
-                                shape = CircleShape,
-                                contentPadding = PaddingValues(horizontal = 12.dp)
-                            ) {
-                                Icon(Icons.Rounded.QueueMusic, contentDescription = null, modifier = Modifier.size(16.dp))
-                                Spacer(Modifier.width(4.dp))
-                                Text("Queue", style = MaterialTheme.typography.labelMedium)
+                            IconButton(onClick = { showLiveQueueSheet = true }) {
+                                Icon(
+                                    imageVector = Icons.Rounded.QueueMusic,
+                                    contentDescription = "Live Queue",
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
                             }
-                            FilledTonalButton(
-                                onClick = {
-                                    currentLyricsText = MusicRepository.extractEmbeddedLyrics(context, currentSong.contentUri)
-                                    showLyricsSheet = true
-                                },
-                                shape = CircleShape,
-                                contentPadding = PaddingValues(horizontal = 12.dp)
-                            ) {
-                                Icon(Icons.Rounded.Lyrics, contentDescription = null, modifier = Modifier.size(16.dp))
-                                Spacer(Modifier.width(4.dp))
-                                Text("Lyrics", style = MaterialTheme.typography.labelMedium)
+                            IconButton(onClick = {
+                                currentLyricsText = MusicRepository.extractEmbeddedLyrics(context, currentSong.contentUri)
+                                showLyricsSheet = true
+                            }) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Lyrics,
+                                    contentDescription = "Lyrics",
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
                             }
-                            FilledTonalButton(
-                                onClick = { songsPendingPlaylistAdd = listOf(currentSong) },
-                                shape = CircleShape,
-                                contentPadding = PaddingValues(horizontal = 12.dp)
-                            ) {
-                                Icon(Icons.Rounded.PlaylistAdd, contentDescription = null, modifier = Modifier.size(16.dp))
-                                Spacer(Modifier.width(4.dp))
-                                Text("Add", style = MaterialTheme.typography.labelMedium)
+                            IconButton(onClick = { songsPendingPlaylistAdd = listOf(currentSong) }) {
+                                Icon(
+                                    imageVector = Icons.Rounded.PlaylistAdd,
+                                    contentDescription = "Add to Playlist",
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
                             }
                         }
                     }
