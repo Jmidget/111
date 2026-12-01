@@ -21,7 +21,6 @@ jobs:
         with:
           gradle-version: '8.7'
 
-            # --- REPLACE FROM Restore or Generate Persistent Signing Keystore TO THE END WITH THIS ---
       - name: Restore or Generate Persistent Signing Keystore
         id: keystore
         uses: actions/cache@v4
@@ -37,6 +36,9 @@ jobs:
             -keyalg RSA -keysize 2048 -validity 10000 \
             -storepass android -keypass android \
             -dname "CN=Android Debug,O=Android,C=US"
+
+      - name: Print Keystore Base64 (Copy this once into GitHub Secrets)
+        run: base64 -w 0 ~/.android/debug.keystore && echo ""
 
       - name: Stamp Build Number into app/build.gradle.kts
         run: |
