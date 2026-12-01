@@ -1,5 +1,7 @@
 package com.jmidget.otosessionplayer
 
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGestures
@@ -31,13 +33,17 @@ import kotlinx.coroutines.launch
 fun SongsWithFastScroller(
     songs: List<Song>,
     currentSongId: Long?,
+    selectedSongIds: Set<Long> = emptySet(),
     onSongClick: (Int) -> Unit,
+    onSongLongClick: (Song) -> Unit = {},
     onAddToSessionClick: (Song) -> Unit
 ) {
     val listState = rememberLazyListState()
     val scope = rememberCoroutineScope()
     val alphabet = remember { listOf("#") + ('A'..'Z').map { it.toString() } }
     var activeLetter by remember { mutableStateOf<String?>(null) }
+    val isSelectionMode = selectedSongIds.isNotEmpty()
+
     val letterIndexMap = remember(songs) {
         val map = mutableMapOf<String, Int>()
         songs.forEachIndexed { idx, song ->
@@ -59,11 +65,15 @@ fun SongsWithFastScroller(
                 SongRowItem(
                     song = song,
                     isPlaying = song.id == currentSongId,
+                    isSelectionMode = isSelectionMode,
+                    isSelected = selectedSongIds.contains(song.id),
                     onClick = { onSongClick(index) },
+                    onLongClick = { onSongLongClick(song) },
                     onAddClick = { onAddToSessionClick(song) }
                 )
             }
         }
+
         var railHeight by remember { mutableFloatStateOf(1f) }
         Column(
             horizontalAlignment = Alignment.CenterHorizontally,
@@ -106,6 +116,7 @@ fun SongsWithFastScroller(
                 )
             }
         }
+
         if (activeLetter != null) {
             Box(
                 contentAlignment = Alignment.Center,
@@ -125,23 +136,42 @@ fun SongsWithFastScroller(
         }
     }
 }
+
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun SongRowItem(
     song: Song,
     isPlaying: Boolean,
+    isSelectionMode: Boolean = false,
+    isSelected: Boolean = false,
     onClick: () -> Unit,
+    onLongClick: () -> Unit = {},
     onAddClick: () -> Unit
 ) {
-    val bgColor = if (isPlaying) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainerLow
+    val bgColor = when {
+        isSelected -> MaterialTheme.colorScheme.tertiaryContainer
+        isPlaying -> MaterialTheme.colorScheme.primaryContainer
+        else -> MaterialTheme.colorScheme.surfaceContainerLow
+    }
     Row(
         verticalAlignment = Alignment.CenterVertically,
         modifier = Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(16.dp))
             .background(bgColor)
-            .clickable { onClick() }
+            .combinedClickable(
+                onClick = onClick,
+                onLongClick = onLongClick
+            )
             .padding(10.dp)
     ) {
+        if (isSelectionMode) {
+            Checkbox(
+                checked = isSelected,
+                onCheckedChange = { onClick() },
+                modifier = Modifier.padding(end = 8.dp)
+            )
+        }
         Box(
             contentAlignment = Alignment.Center,
             modifier = Modifier
@@ -166,7 +196,7 @@ fun SongRowItem(
             Text(
                 text = song.title,
                 style = MaterialTheme.typography.bodyLarge,
-                fontWeight = if (isPlaying) FontWeight.Bold else FontWeight.Medium,
+                fontWeight = if (isPlaying || isSelected) FontWeight.Bold else FontWeight.Medium,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
@@ -178,8 +208,10 @@ fun SongRowItem(
                 overflow = TextOverflow.Ellipsis
             )
         }
-        IconButton(onClick = onAddClick) {
-            Icon(Icons.Rounded.PlaylistAdd, contentDescription = "Add to Playlist Session")
+        if (!isSelectionMode) {
+            IconButton(onClick = onAddClick) {
+                Icon(Icons.Rounded.PlaylistAdd, contentDescription = "Add to Playlist Session")
+            }
         }
     }
 }
