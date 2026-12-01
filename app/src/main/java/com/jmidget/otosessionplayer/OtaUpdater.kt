@@ -11,7 +11,7 @@ import java.net.URL
 
 object OtaUpdater {
     // Replace "jmidget" below with your exact GitHub username if different
-    private const val GITHUB_USER = "jmidget"
+    private const val GITHUB_USER = "Jmidget"
     private const val REPO_NAME = "111"
 
     suspend fun checkAndInstallUpdate(
