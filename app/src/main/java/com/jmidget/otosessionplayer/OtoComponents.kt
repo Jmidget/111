@@ -428,3 +428,146 @@ fun PlaylistsCollageGrid(
         }
     }
 }
+
+@Composable
+fun AlbumsBrowser(
+    allSongs: List<Song>,
+    currentSongId: Long?,
+    onPlayAlbumSongs: (List<Song>, Int) -> Unit,
+    onAddToSessionClick: (Song) -> Unit
+) {
+    val albums = remember(allSongs) {
+        allSongs.groupBy { it.album }
+            .map { (albumName, list) -> Triple(albumName, list.firstOrNull()?.artist ?: "Unknown Artist", list) }
+            .sortedBy { it.first.lowercase() }
+    }
+    var selectedAlbum by remember { mutableStateOf<String?>(null) }
+
+    if (selectedAlbum == null) {
+        androidx.compose.foundation.lazy.grid.LazyVerticalGrid(
+            columns = androidx.compose.foundation.lazy.grid.GridCells.Fixed(2),
+            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 110.dp),
+            horizontalArrangement = Arrangement.spacedBy(14.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp),
+            modifier = Modifier.fillMaxSize()
+        ) {
+            items(albums.size) { idx ->
+                val (albumName, artistName, songsInAlbum) = albums[idx]
+                val coverUri = songsInAlbum.firstOrNull()?.albumArtUri
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable { selectedAlbum = albumName }
+                ) {
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .aspectRatio(1f)
+                            .clip(RoundedCornerShape(20.dp))
+                            .background(MaterialTheme.colorScheme.surfaceContainerHigh)
+                    ) {
+                        Icon(Icons.Rounded.Album, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(48.dp))
+                        AsyncImage(
+                            model = coverUri,
+                            contentDescription = null,
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier.fillMaxSize()
+                        )
+                    }
+                    Spacer(Modifier.height(6.dp))
+                    Text(albumName, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text("$artistName • ${songsInAlbum.size} tracks", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+            }
+        }
+    } else {
+        val albumSongs = albums.firstOrNull { it.first == selectedAlbum }?.third.orEmpty()
+        Column(modifier = Modifier.fillMaxSize()) {
+            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp)) {
+                IconButton(onClick = { selectedAlbum = null }) { Icon(Icons.Rounded.ArrowBack, contentDescription = "Back to Albums") }
+                Text(selectedAlbum ?: "Album", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                FilledTonalButton(onClick = { if (albumSongs.isNotEmpty()) onPlayAlbumSongs(albumSongs, 0) }) {
+                    Icon(Icons.Rounded.PlayArrow, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(4.dp))
+                    Text("Play All")
+                }
+            }
+            SongsWithFastScroller(
+                songs = albumSongs,
+                currentSongId = currentSongId,
+                onSongClick = { idx -> onPlayAlbumSongs(albumSongs, idx) },
+                onAddToSessionClick = onAddToSessionClick
+            )
+        }
+    }
+}
+
+@Composable
+fun ArtistsBrowser(
+    allSongs: List<Song>,
+    currentSongId: Long?,
+    onPlayArtistSongs: (List<Song>, Int) -> Unit,
+    onAddToSessionClick: (Song) -> Unit
+) {
+    val artists = remember(allSongs) {
+        allSongs.groupBy { it.artist }
+            .map { (artistName, list) -> Pair(artistName, list) }
+            .sortedBy { it.first.lowercase() }
+    }
+    var selectedArtist by remember { mutableStateOf<String?>(null) }
+
+    if (selectedArtist == null) {
+        LazyColumn(
+            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 110.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            itemsIndexed(artists) { _, (artistName, songsByArtist) ->
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(18.dp))
+                        .background(MaterialTheme.colorScheme.surfaceContainerLow)
+                        .clickable { selectedArtist = artistName }
+                        .padding(12.dp)
+                ) {
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier
+                            .size(46.dp)
+                            .clip(CircleShape)
+                            .background(MaterialTheme.colorScheme.primaryContainer)
+                    ) {
+                        Icon(Icons.Rounded.Person, contentDescription = null, tint = MaterialTheme.colorScheme.onPrimaryContainer)
+                    }
+                    Spacer(Modifier.width(14.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(artistName, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text("${songsByArtist.size} tracks", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    Icon(Icons.Rounded.ChevronRight, contentDescription = null)
+                }
+            }
+        }
+    } else {
+        val artistSongs = artists.firstOrNull { it.first == selectedArtist }?.second.orEmpty()
+        Column(modifier = Modifier.fillMaxSize()) {
+            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp)) {
+                IconButton(onClick = { selectedArtist = null }) { Icon(Icons.Rounded.ArrowBack, contentDescription = "Back to Artists") }
+                Text(selectedArtist ?: "Artist", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                FilledTonalButton(onClick = { if (artistSongs.isNotEmpty()) onPlayArtistSongs(artistSongs, 0) }) {
+                    Icon(Icons.Rounded.PlayArrow, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(4.dp))
+                    Text("Play All")
+                }
+            }
+            SongsWithFastScroller(
+                songs = artistSongs,
+                currentSongId = currentSongId,
+                onSongClick = { idx -> onPlayArtistSongs(artistSongs, idx) },
+                onAddToSessionClick = onAddToSessionClick
+            )
+        }
+    }
+}
