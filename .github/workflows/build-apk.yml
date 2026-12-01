@@ -26,7 +26,7 @@ jobs:
           mkdir -p ~/.android
           if [ -n "${{ secrets.KEYSTORE_B64 }}" ]; then
             echo "${{ secrets.KEYSTORE_B64 }}" | tr -d '\n\r ' | base64 -d > ~/.android/debug.keystore
-            echo "Loaded permanent keystore ($(wc -c < ~/.android/debug.keystore) bytes)"
+            keytool -list -keystore ~/.android/debug.keystore -storepass android
           else
             echo "ERROR: KEYSTORE_B64 secret is empty!"
             exit 1
