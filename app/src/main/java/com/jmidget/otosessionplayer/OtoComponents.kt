@@ -45,7 +45,7 @@ fun SongsWithFastScroller(
     selectedSongIds: Set<Long> = emptySet(),
     onSongClick: (Int) -> Unit,
     onSongLongClick: (Song) -> Unit = {},
-    headerContent: (@Composable () -> Unit)? = null
+    headerContent: (@Composable (androidx.compose.foundation.lazy.LazyListState) -> Unit)? = null
 ) {
     val listState = rememberLazyListState()
     val scope = rememberCoroutineScope()
@@ -84,7 +84,7 @@ fun SongsWithFastScroller(
         ) {
             if (headerContent != null) {
                 item(key = "collapsing_header") {
-                    headerContent()
+                    headerContent(listState)
                 }
             }
             itemsIndexed(songs, key = { _, s -> s.id }) { index, song ->
@@ -285,43 +285,84 @@ fun CollapsingDiagonalPlaylistHeader(
     playlistName: String,
     songs: List<Song>,
     hasSavedSession: Boolean,
+    listState: androidx.compose.foundation.lazy.LazyListState,
     onBack: () -> Unit,
     onPlayOrResume: () -> Unit,
     onShufflePlaylist: () -> Unit,
     onDeletePlaylist: (() -> Unit)?
 ) {
     val totalMs = remember(songs) { songs.sumOf { it.durationMs } }
-    val tileSongs = remember(songs) {
+    // Include all unique tracks in the playlist (up to 60 tiles) so the collage cycles through every cover
+    val collagePool = remember(songs) {
         if (songs.isEmpty()) emptyList()
-        else List(6) { idx -> songs[idx % songs.size] }
+        else {
+            val distinctCovers = songs.distinctBy { "${it.albumId}_${it.title}" }
+            val source = if (distinctCovers.size >= 4) distinctCovers else songs
+            if (source.size >= 16) source.take(60)
+            else List(16) { idx -> source[idx % source.size] }
+        }
     }
+
+    // Continuous gentle marquee drift across all playlist covers
+    val infiniteTransition = androidx.compose.animation.core.rememberInfiniteTransition(label = "collageDrift")
+    val driftProgress by infiniteTransition.animateFloat(
+        initialValue = 0f,
+        targetValue = 1f,
+        animationSpec = androidx.compose.animation.core.infiniteRepeatable(
+            animation = androidx.compose.animation.core.tween(
+                durationMillis = (collagePool.size.coerceAtLeast(8) * 1400),
+                easing = androidx.compose.animation.core.LinearEasing
+            ),
+            repeatMode = androidx.compose.animation.core.RepeatMode.Reverse
+        ),
+        label = "driftX"
+    )
+
+    // Scroll-linked parallax & collapse factor as user scrolls the tracklist
+    val scrollOffsetPx by remember {
+        derivedStateOf {
+            if (listState.firstVisibleItemIndex > 0) 600f
+            else listState.firstVisibleItemScrollOffset.toFloat()
+        }
+    }
+    val collapseAlpha = (1f - (scrollOffsetPx / 420f)).coerceIn(0.25f, 1f)
+    val columnsCount = (collagePool.size / 2).coerceAtLeast(4)
+    val maxShiftPx = ((columnsCount - 3).coerceAtLeast(1) * 118f)
 
     Column(modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp)) {
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(210.dp)
+                .height(215.dp)
                 .clip(RoundedCornerShape(24.dp))
                 .background(MaterialTheme.colorScheme.surfaceContainerHigh)
         ) {
-            if (tileSongs.isNotEmpty()) {
+            if (collagePool.isNotEmpty()) {
+                val totalShift = (driftProgress * maxShiftPx) + (scrollOffsetPx * 0.35f)
                 Row(
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                     modifier = Modifier
-                        .fillMaxSize()
+                        .wrapContentWidth(unbounded = true, align = Alignment.Start)
+                        .fillMaxHeight()
                         .rotate(-16f)
-                        .offset(x = (-12).dp, y = (-18).dp)
+                        .offset {
+                            IntOffset(
+                                x = (-totalShift).roundToInt(),
+                                y = (-22 - (scrollOffsetPx * 0.12f)).roundToInt()
+                            )
+                        }
                 ) {
-                    for (col in 0..2) {
+                    for (col in 0 until columnsCount) {
                         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                             for (row in 0..1) {
-                                val s = tileSongs[(col * 2 + row) % tileSongs.size]
+                                val s = collagePool[(col * 2 + row) % collagePool.size]
                                 AsyncImage(
                                     model = TrackArtRequest(s.contentUri, s.albumArtUri),
                                     contentDescription = null,
                                     contentScale = ContentScale.Crop,
+                                    alpha = collapseAlpha,
                                     modifier = Modifier
-                                        .size(112.dp)
+                                        .size(110.dp)
                                         .clip(RoundedCornerShape(18.dp))
                                         .background(MaterialTheme.colorScheme.primaryContainer)
                                 )
@@ -337,7 +378,7 @@ fun CollapsingDiagonalPlaylistHeader(
                     .background(
                         Brush.verticalGradient(
                             colors = listOf(
-                                Color.Black.copy(alpha = 0.25f),
+                                Color.Black.copy(alpha = 0.22f),
                                 Color.Transparent,
                                 MaterialTheme.colorScheme.background
                             )
