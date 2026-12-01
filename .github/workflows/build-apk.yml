@@ -5,6 +5,9 @@ on:
     branches: [ main ]
   workflow_dispatch:
 
+permissions:
+  contents: write
+
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -17,53 +20,27 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.7'
-      - name: Generate AndroidManifest.xml
-        run: |
-          python3 -c '
-          u = "".join(map(chr, [104,116,116,112,58,47,47,115,99,104,101,109,97,115,46,97,110,100,114,111,105,100,46,99,111,109,47,97,112,107,47,114,101,115,47,97,110,100,114,111,105,100]))
-          t = "".join(map(chr, [104,116,116,112,58,47,47,115,99,104,101,109,97,115,46,97,110,100,114,111,105,100,46,99,111,109,47,116,111,111,108,115]))
-          xml = f"""<?xml version="1.0" encoding="utf-8"?>
-          <manifest xmlns:android="{u}" xmlns:tools="{t}">
-              <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" android:maxSdkVersion="32" />
-              <uses-permission android:name="android.permission.READ_MEDIA_AUDIO" />
-              <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
-              <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />
-              <application
-                  android:allowBackup="true"
-                  android:label="Oto Session Player"
-                  android:supportsRtl="true"
-                  android:theme="@android:style/Theme.Material.NoActionBar"
-                  tools:replace="android:theme">
-                  <activity
-                      android:name=".MainActivity"
-                      android:exported="true"
-                      android:launchMode="singleTop">
-                      <intent-filter>
-                          <action android:name="android.intent.action.MAIN" />
-                          <category android:name="android.intent.category.LAUNCHER" />
-                      </intent-filter>
-                  </activity>
-                  <service
-                      android:name=".PlaybackService"
-                      android:exported="true"
-                      android:foregroundServiceType="mediaPlayback">
-                      <intent-filter>
-                          <action android:name="androidx.media3.session.MediaSessionService" />
-                      </intent-filter>
-                  </service>
-              </application>
-          </manifest>
-          """
-          with open("app/src/main/AndroidManifest.xml", "w") as f:
-              f.write(xml.strip() + "\n")
-          '
-      - name: Build Debug APK
-        run: gradle assembleDebug
-      - name: Upload APK
-        uses: actions/upload-artifact@v4
+
+      - name: Restore or Generate Persistent Signing Keystore
+        id: keystore
+        uses: actions/cache@v4
         with:
-          name: Oto-Session-Player-APK
-          path: app/build/outputs/apk/debug/app-debug.apk
+          path: release.keystore
+          key: oto-signing-key-v1
+
+      - name: Create Keystore if Missing
+        if: steps.keystore.outputs.cache-hit != 'true'
+        run: |
+          keytool -genkeypair -v -keystore release.keystore -alias otosession \
+            -keyalg RSA -keysize 2048 -validity 10000 \
+            -storepass otosession123 -keypass otosession123 \
+            -dname "CN=OtoSession, OU=App, O=JMidget, L=Atlanta, S=GA, C=US"
+
+      - name: Stamp Build Number into app/build.gradle.kts
+        run: |
+          sed -i "s/versionCode = 1/versionCode = ${{ github.run_number }}/" app/build.gradle.kts
+          sed -i "s/versionName = \"1.0\"/versionName = \"1.${{ github.run_number }}\"/" app/build.gradle.kts
+
       - name: Generate AndroidManifest.xml and Auto XML
         run: |
           mkdir -p app/src/main/res/xml
@@ -74,10 +51,12 @@ jobs:
           </automotiveApp>
           EOF
           python3 -c '
-          ns_android = "".join(map(chr, [104,116,116,112,58,47,47,115,99,104,101,109,97,115,46,97,110,100,114,111,105,100,46,99,111,109,47,97,112,107,47,114,101,115,47,97,110,100,114,111,105,100]))
-          ns_tools = "".join(map(chr, [104,116,116,112,58,47,47,115,99,104,101,109,97,115,46,97,110,100,114,111,105,100,46,99,111,109,47,116,111,111,108,115]))
+          ns_android = "".join(map(chr,))
+          ns_tools = "".join(map(chr,))
           xml = f"""<?xml version="1.0" encoding="utf-8"?>
           <manifest xmlns:android="{ns_android}" xmlns:tools="{ns_tools}">
+              <uses-permission android:name="android.permission.INTERNET" />
+              <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
               <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" android:maxSdkVersion="32" />
               <uses-permission android:name="android.permission.READ_MEDIA_AUDIO" />
               <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
@@ -91,6 +70,15 @@ jobs:
                   <meta-data
                       android:name="com.google.android.gms.car.application"
                       android:resource="@xml/automotive_app_desc" />
+                  <provider
+                      android:name="androidx.core.content.FileProvider"
+                      android:authorities="${{applicationId}}.fileprovider"
+                      android:exported="false"
+                      android:grantUriPermissions="true">
+                      <meta-data
+                          android:name="android.support.FILE_PROVIDER_PATHS"
+                          android:resource="@xml/file_paths" />
+                  </provider>
                   <activity
                       android:name=".MainActivity"
                       android:exported="true"
@@ -116,3 +104,25 @@ jobs:
           with open("app/src/main/AndroidManifest.xml", "w") as f:
               f.write(xml.strip() + "\n")
           '
+          cat << 'EOF' > app/src/main/res/xml/file_paths.xml
+          <?xml version="1.0" encoding="utf-8"?>
+          <paths>
+              <cache-path name="updates" path="." />
+          </paths>
+          EOF
+
+      - name: Build Signed APK
+        run: |
+          gradle assembleRelease \
+            -Pandroid.injected.signing.store.file=$PWD/release.keystore \
+            -Pandroid.injected.signing.store.password=otosession123 \
+            -Pandroid.injected.signing.key.alias=otosession \
+            -Pandroid.injected.signing.key.password=otosession123
+
+      - name: Publish Signed APK to GitHub Releases
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: latest
+          name: "Latest Build (1.${{ github.run_number }})"
+          body: "Build ${{ github.run_number }}"
+          files: app/build/outputs/apk/release/app-release.apk
