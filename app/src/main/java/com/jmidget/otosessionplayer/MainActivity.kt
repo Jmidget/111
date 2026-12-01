@@ -92,6 +92,11 @@ fun OtoSessionApp() {
     var sleepTimerMinutesLeft by remember { mutableIntStateOf(0) }
     var showSleepDialog by remember { mutableStateOf(false) }
 
+    var showSettingsSheet by remember { mutableStateOf(false) }
+    var viewingPlaylistId by remember { mutableStateOf<String?>(null) }
+    var showLyricsSheet by remember { mutableStateOf(false) }
+    var currentLyricsText by remember { mutableStateOf<String?>(null) }
+
     var controller by remember { mutableStateOf<MediaController?>(null) }
     var isPlaying by remember { mutableStateOf(false) }
     var currentPosMs by remember { mutableLongStateOf(0L) }
@@ -359,10 +364,11 @@ fun OtoSessionApp() {
                             ) {
                                 Row(
                                     verticalAlignment = Alignment.CenterVertically,
-                                    modifier = Modifier.fillMaxSize().padding(horizontal = 12.dp)
+                                    modifier = Modifier.fillMaxSize().padding(horizontal = 6.dp)
                                 ) {
-                                    Icon(Icons.Rounded.Menu, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
-                                    Spacer(Modifier.width(10.dp))
+                                    IconButton(onClick = { showSettingsSheet = true }) {
+                                        Icon(Icons.Rounded.Menu, contentDescription = "Settings", tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    }
                                     Box(modifier = Modifier.weight(1f)) {
                                         if (searchQuery.isEmpty()) {
                                             Text("Search your music", color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodyLarge)
@@ -381,26 +387,6 @@ fun OtoSessionApp() {
                                     IconButton(onClick = { isDarkMode = !isDarkMode }) {
                                         Icon(if (isDarkMode) Icons.Rounded.LightMode else Icons.Rounded.DarkMode, contentDescription = "Toggle Dark Mode")
                                     }
-                                }
-                            }
-                        }
-
-                        LazyRow(
-                            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 4.dp),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            items(sessions, key = { it.id }) { session ->
-                                FilterChip(
-                                    selected = session.id == activeSessionId,
-                                    onClick = { switchPlaylistSession(session) },
-                                    label = { Text("${session.name} (${session.songIds.size})") },
-                                    shape = CircleShape
-                                )
-                            }
-                            item {
-                                FilledTonalIconButton(onClick = { showNewSessionDialog = true }, modifier = Modifier.size(32.dp)) {
-                                    Icon(Icons.Rounded.Add, contentDescription = "New Playlist", modifier = Modifier.size(18.dp))
                                 }
                             }
                         }
@@ -440,50 +426,40 @@ fun OtoSessionApp() {
                             }
                         }
 
-                        NavigationBar(containerColor = MaterialTheme.colorScheme.surfaceContainer) {
+                        NavigationBar(
+                            containerColor = MaterialTheme.colorScheme.surfaceContainer,
+                            windowInsets = WindowInsets(0, 0, 0, 0),
+                            modifier = Modifier.navigationBarsPadding().height(64.dp)
+                        ) {
                             NavigationBarItem(
                                 selected = selectedTab == 0,
                                 onClick = { selectedTab = 0 },
                                 icon = { Icon(Icons.Rounded.MusicNote, contentDescription = null) },
-                                label = { Text("Songs") }
+                                label = { Text("Songs", maxLines = 1) }
                             )
                             NavigationBarItem(
                                 selected = selectedTab == 1,
                                 onClick = { selectedTab = 1 },
                                 icon = { Icon(Icons.Rounded.Folder, contentDescription = null) },
-                                label = { Text("Folders") }
-                            )
-                            NavigationBar(containerColor = MaterialTheme.colorScheme.surfaceContainer) {
-                            NavigationBarItem(
-                                selected = selectedTab == 0,
-                                onClick = { selectedTab = 0 },
-                                icon = { Icon(Icons.Rounded.MusicNote, contentDescription = null) },
-                                label = { Text("Songs") }
-                            )
-                            NavigationBarItem(
-                                selected = selectedTab == 1,
-                                onClick = { selectedTab = 1 },
-                                icon = { Icon(Icons.Rounded.Folder, contentDescription = null) },
-                                label = { Text("Folders") }
+                                label = { Text("Folders", maxLines = 1) }
                             )
                             NavigationBarItem(
                                 selected = selectedTab == 2,
-                                onClick = { selectedTab = 2 },
+                                onClick = { selectedTab = 2; viewingPlaylistId = null },
                                 icon = { Icon(Icons.Rounded.QueueMusic, contentDescription = null) },
-                                label = { Text("Playlists") }
+                                label = { Text("Playlists", maxLines = 1) }
                             )
                             NavigationBarItem(
                                 selected = selectedTab == 3,
                                 onClick = { selectedTab = 3 },
-                                icon = { Icon(Icons.Rounded.Tune, contentDescription = null) },
-                                label = { Text("Settings") }
+                                icon = { Icon(Icons.Rounded.Album, contentDescription = null) },
+                                label = { Text("Albums", maxLines = 1) }
                             )
-                        }
                             NavigationBarItem(
-                                selected = selectedTab == 2,
-                                onClick = { selectedTab = 2 },
-                                icon = { Icon(Icons.Rounded.Tune, contentDescription = null) },
-                                label = { Text("Settings") }
+                                selected = selectedTab == 4,
+                                onClick = { selectedTab = 4 },
+                                icon = { Icon(Icons.Rounded.Person, contentDescription = null) },
+                                label = { Text("Artists", maxLines = 1) }
                             )
                         }
                     }
@@ -540,7 +516,6 @@ fun OtoSessionApp() {
                                         val lib = sessions.firstOrNull { it.isLibrary } ?: activeSession ?: return@SongsWithFastScroller
                                         activeSessionId = lib.id
                                         playQueueInSession(lib, displayedSongs, idx)
-                                        showNowPlayingSheet = true
                                     }
                                 },
                                 onSongLongClick = { song -> toggleSongSelection(song.id) },
@@ -552,123 +527,93 @@ fun OtoSessionApp() {
                             allSongs = displayedSongs,
                             currentSongId = currentSongId,
                             onPlayFolderSongs = { folderSongs, idx ->
-                                activeSession?.let {
-                                    playQueueInSession(it, folderSongs, idx)
-                                }
+                                activeSession?.let { playQueueInSession(it, folderSongs, idx) }
                             },
                             onAddToSessionClick = { song -> songsPendingPlaylistAdd = listOf(song) }
                         )
-                        2 -> PlaylistsCollageGrid(
-                            sessions = sessions,
-                            songMap = songMap,
-                            activeSessionId = activeSessionId,
-                            onSelectSession = { session ->
-                                switchPlaylistSession(session)
-                                selectedTab = 0
-                            },
-                            onPlaySession = { session ->
-                                switchPlaylistSession(session)
-                                val songs = session.songIds.mapNotNull { songMap[it] }
-                                if (songs.isNotEmpty()) playQueueInSession(session, songs, 0, 0L, autoPlay = true)
-                            },
-                            onCreateNewPlaylist = { showNewSessionDialog = true }
-                        )
-                        3 -> {
-                            val allDetectedFolders = remember(rawAllSongs) {
-                                rawAllSongs.groupBy { it.folderPath }
-                                    .map { (path, list) -> Triple(path, list.firstOrNull()?.folderName ?: "Folder", list.size) }
-                                    .sortedBy { it.second.lowercase() }
-                            }
-                            val scope = rememberCoroutineScope()
-                            var updateStatus by remember {
-                                val ver = try {
-                                    context.packageManager.getPackageInfo(context.packageName, 0).versionName
-                                } catch (e: Exception) {
-                                    "1.0"
-                                }
-                                mutableStateOf("Installed: v$ver")
-                            }
 
-                            LazyColumn(
-                                contentPadding = PaddingValues(16.dp),
-                                verticalArrangement = Arrangement.spacedBy(12.dp)
-                            ) {
-                                item {
-                                    Surface(
-                                        shape = RoundedCornerShape(16.dp),
-                                        color = MaterialTheme.colorScheme.secondaryContainer,
-                                        modifier = Modifier.fillMaxWidth()
-                                    ) {
-                                        Row(
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            modifier = Modifier.padding(14.dp)
-                                        ) {
-                                            Column(modifier = Modifier.weight(1f)) {
-                                                Text("App Updates (OTA)", fontWeight = FontWeight.Bold)
-                                                Text(updateStatus, style = MaterialTheme.typography.bodySmall)
-                                            }
-                                            FilledTonalButton(onClick = {
-                                                scope.launch {
-                                                    OtaUpdater.checkAndInstallUpdate(context) { msg -> updateStatus = msg }
-                                                }
-                                            }) {
-                                                Text("Check")
-                                            }
-                                        }
-                                    }
-                                    Spacer(Modifier.height(12.dp))
-                                    Text("Appearance & Theme", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-                                    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
-                                        Text("Dynamic Cover Art Colors", modifier = Modifier.weight(1f))
-                                        Switch(checked = dynamicThemeEnabled, onCheckedChange = { dynamicThemeEnabled = it })
-                                    }
-                                    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
-                                        Text("Dark Mode", modifier = Modifier.weight(1f))
-                                        Switch(checked = isDarkMode, onCheckedChange = { isDarkMode = it })
-                                    }
-                                    HorizontalDivider(modifier = Modifier.padding(vertical = 8.dp))
-                                    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
-                                        Column(modifier = Modifier.weight(1f)) {
-                                            Text("Music Library Folders", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-                                            Text(if (allowedFolders.isEmpty()) "Showing all folders (${rawAllSongs.size} tracks)" else "Showing ${allowedFolders.size} selected folder(s)", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                        }
-                                        if (allowedFolders.isNotEmpty()) {
-                                            TextButton(onClick = {
-                                                allowedFolders = emptySet()
-                                                SessionStore.saveAllowedFolders(context, emptySet())
-                                                sessions = sessions.map { if (it.isLibrary) it.copy(songIds = rawAllSongs.map { s -> s.id }) else it }
-                                            }) { Text("Show All") }
-                                        }
-                                    }
+                        2 -> {
+                            val openedPlaylist = sessions.firstOrNull { it.id == viewingPlaylistId }
+                            if (openedPlaylist == null) {
+                                PlaylistsCollageGrid(
+                                    sessions = sessions,
+                                    songMap = songMap,
+                                    activeSessionId = activeSessionId,
+                                    onSelectSession = { session ->
+                                        viewingPlaylistId = session.id
+                                    },
+                                    onPlaySession = { session ->
+                                        switchPlaylistSession(session)
+                                        val songs = session.songIds.mapNotNull { songMap[it] }
+                                        if (songs.isNotEmpty()) playQueueInSession(session, songs, 0, 0L, autoPlay = true)
+                                    },
+                                    onCreateNewPlaylist = { showNewSessionDialog = true }
+                                )
+                            } else {
+                                val playlistSongs = remember(openedPlaylist.songIds, songMap) {
+                                    openedPlaylist.songIds.mapNotNull { songMap[it] }
                                 }
-                                items(allDetectedFolders) { (path, name, count) ->
-                                    val isChecked = allowedFolders.isEmpty() || allowedFolders.contains(path)
+                                Column(modifier = Modifier.fillMaxSize()) {
                                     Row(
                                         verticalAlignment = Alignment.CenterVertically,
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .clip(RoundedCornerShape(14.dp))
-                                            .background(MaterialTheme.colorScheme.surfaceContainerLow)
-                                            .clickable {
-                                                val currentSet = if (allowedFolders.isEmpty()) allDetectedFolders.map { it.first }.toSet() else allowedFolders
-                                                val nextSet = if (currentSet.contains(path)) currentSet - path else currentSet + path
-                                                allowedFolders = nextSet
-                                                SessionStore.saveAllowedFolders(context, nextSet)
-                                                val filteredIds = if (nextSet.isEmpty()) rawAllSongs.map { it.id } else rawAllSongs.filter { nextSet.contains(it.folderPath) }.map { it.id }
-                                                sessions = sessions.map { if (it.isLibrary) it.copy(songIds = filteredIds) else it }
-                                            }
-                                            .padding(12.dp)
+                                        modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp)
                                     ) {
-                                        Checkbox(checked = isChecked, onCheckedChange = null)
-                                        Spacer(Modifier.width(8.dp))
-                                        Column(modifier = Modifier.weight(1f)) {
-                                            Text(name, fontWeight = FontWeight.SemiBold)
-                                            Text("$count songs • $path", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                        IconButton(onClick = { viewingPlaylistId = null }) {
+                                            Icon(Icons.Rounded.ArrowBack, contentDescription = "Back to Playlists")
                                         }
+                                        Text(
+                                            text = "${openedPlaylist.name} (${playlistSongs.size})",
+                                            style = MaterialTheme.typography.titleMedium,
+                                            fontWeight = FontWeight.Bold,
+                                            modifier = Modifier.weight(1f)
+                                        )
+                                        FilledTonalButton(onClick = {
+                                            if (playlistSongs.isNotEmpty()) {
+                                                activeSessionId = openedPlaylist.id
+                                                playQueueInSession(openedPlaylist, playlistSongs, 0)
+                                            }
+                                        }) {
+                                            Icon(Icons.Rounded.PlayArrow, contentDescription = null, modifier = Modifier.size(18.dp))
+                                            Spacer(Modifier.width(4.dp))
+                                            Text("Play All")
+                                        }
+                                    }
+                                    if (playlistSongs.isEmpty()) {
+                                        Box(contentAlignment = Alignment.Center, modifier = Modifier.fillMaxSize()) {
+                                            Text("This playlist is empty — add songs using + or long-press")
+                                        }
+                                    } else {
+                                        SongsWithFastScroller(
+                                            songs = playlistSongs,
+                                            currentSongId = currentSongId,
+                                            onSongClick = { idx ->
+                                                activeSessionId = openedPlaylist.id
+                                                playQueueInSession(openedPlaylist, playlistSongs, idx)
+                                            },
+                                            onAddToSessionClick = { song -> songsPendingPlaylistAdd = listOf(song) }
+                                        )
                                     }
                                 }
                             }
                         }
+
+                        3 -> AlbumsBrowser(
+                            allSongs = displayedSongs,
+                            currentSongId = currentSongId,
+                            onPlayAlbumSongs = { albumSongs, idx ->
+                                activeSession?.let { playQueueInSession(it, albumSongs, idx) }
+                            },
+                            onAddToSessionClick = { song -> songsPendingPlaylistAdd = listOf(song) }
+                        )
+
+                        4 -> ArtistsBrowser(
+                            allSongs = displayedSongs,
+                            currentSongId = currentSongId,
+                            onPlayArtistSongs = { artistSongs, idx ->
+                                activeSession?.let { playQueueInSession(it, artistSongs, idx) }
+                            },
+                            onAddToSessionClick = { song -> songsPendingPlaylistAdd = listOf(song) }
+                        )
                     }
                 }
             }
@@ -811,6 +756,14 @@ fun OtoSessionApp() {
                                 Icon(Icons.Rounded.QueueMusic, contentDescription = null, modifier = Modifier.size(18.dp))
                                 Spacer(Modifier.width(6.dp))
                                 Text("Queue (${liveQueueIds.size})")
+                            }
+                            FilledTonalButton(onClick = {
+                                currentLyricsText = MusicRepository.extractEmbeddedLyrics(context, currentSong.contentUri)
+                                showLyricsSheet = true
+                            }, shape = CircleShape) {
+                                Icon(Icons.Rounded.Lyrics, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text("Lyrics")
                             }
                             FilledTonalButton(onClick = { songsPendingPlaylistAdd = listOf(currentSong) }, shape = CircleShape) {
                                 Icon(Icons.Rounded.PlaylistAdd, contentDescription = null, modifier = Modifier.size(18.dp))
@@ -962,6 +915,136 @@ fun OtoSessionApp() {
                     },
                     confirmButton = { TextButton(onClick = { songsPendingPlaylistAdd = emptyList() }) { Text("Close") } }
                 )
+            }
+
+            if (showSettingsSheet) {
+                val settingsSheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+                val allDetectedFolders = remember(rawAllSongs) {
+                    rawAllSongs.groupBy { it.folderPath }
+                        .map { (path, list) -> Triple(path, list.firstOrNull()?.folderName ?: "Folder", list.size) }
+                        .sortedBy { it.second.lowercase() }
+                }
+                val scope = rememberCoroutineScope()
+                var updateStatus by remember {
+                    val ver = try {
+                        context.packageManager.getPackageInfo(context.packageName, 0).versionName
+                    } catch (_: Exception) { "1.0" }
+                    mutableStateOf("Installed: v$ver")
+                }
+
+                ModalBottomSheet(
+                    onDismissRequest = { showSettingsSheet = false },
+                    sheetState = settingsSheetState
+                ) {
+                    LazyColumn(
+                        contentPadding = PaddingValues(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp),
+                        modifier = Modifier.fillMaxSize()
+                    ) {
+                        item {
+                            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+                                Text("Settings", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+                                IconButton(onClick = { showSettingsSheet = false }) { Icon(Icons.Rounded.Close, contentDescription = "Close Settings") }
+                            }
+                            Spacer(Modifier.height(8.dp))
+                            Surface(
+                                shape = RoundedCornerShape(16.dp),
+                                color = MaterialTheme.colorScheme.secondaryContainer,
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(14.dp)) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text("App Updates (OTA)", fontWeight = FontWeight.Bold)
+                                        Text(updateStatus, style = MaterialTheme.typography.bodySmall)
+                                    }
+                                    FilledTonalButton(onClick = {
+                                        scope.launch {
+                                            OtaUpdater.checkAndInstallUpdate(context) { msg -> updateStatus = msg }
+                                        }
+                                    }) { Text("Check") }
+                                }
+                            }
+                            Spacer(Modifier.height(12.dp))
+                            Text("Appearance & Theme", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
+                                Text("Dynamic Cover Art Colors", modifier = Modifier.weight(1f))
+                                Switch(checked = dynamicThemeEnabled, onCheckedChange = { dynamicThemeEnabled = it })
+                            }
+                            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
+                                Text("Dark Mode", modifier = Modifier.weight(1f))
+                                Switch(checked = isDarkMode, onCheckedChange = { isDarkMode = it })
+                            }
+                            HorizontalDivider(modifier = Modifier.padding(vertical = 8.dp))
+                            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text("Music Library Folders", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                                    Text(if (allowedFolders.isEmpty()) "Showing all folders (${rawAllSongs.size} tracks)" else "Showing ${allowedFolders.size} selected folder(s)", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                }
+                                if (allowedFolders.isNotEmpty()) {
+                                    TextButton(onClick = {
+                                        allowedFolders = emptySet()
+                                        SessionStore.saveAllowedFolders(context, emptySet())
+                                        sessions = sessions.map { if (it.isLibrary) it.copy(songIds = rawAllSongs.map { s -> s.id }) else it }
+                                    }) { Text("Show All") }
+                                }
+                            }
+                        }
+                        items(allDetectedFolders) { (path, name, count) ->
+                            val isChecked = allowedFolders.isEmpty() || allowedFolders.contains(path)
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(14.dp))
+                                    .background(MaterialTheme.colorScheme.surfaceContainerLow)
+                                    .clickable {
+                                        val currentSet = if (allowedFolders.isEmpty()) allDetectedFolders.map { it.first }.toSet() else allowedFolders
+                                        val nextSet = if (currentSet.contains(path)) currentSet - path else currentSet + path
+                                        allowedFolders = nextSet
+                                        SessionStore.saveAllowedFolders(context, nextSet)
+                                        val filteredIds = if (nextSet.isEmpty()) rawAllSongs.map { it.id } else rawAllSongs.filter { nextSet.contains(it.folderPath) }.map { it.id }
+                                        sessions = sessions.map { if (it.isLibrary) it.copy(songIds = filteredIds) else it }
+                                    }
+                                    .padding(12.dp)
+                            ) {
+                                Checkbox(checked = isChecked, onCheckedChange = null)
+                                Spacer(Modifier.width(8.dp))
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(name, fontWeight = FontWeight.SemiBold)
+                                    Text("$count songs • $path", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            if (showLyricsSheet && currentSong != null) {
+                val lyricsSheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+                ModalBottomSheet(
+                    onDismissRequest = { showLyricsSheet = false },
+                    sheetState = lyricsSheetState
+                ) {
+                    Column(modifier = Modifier.fillMaxSize().padding(horizontal = 24.dp, vertical = 8.dp)) {
+                        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text("Lyrics", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+                                Text(currentSong.title, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                            IconButton(onClick = { showLyricsSheet = false }) { Icon(Icons.Rounded.Close, contentDescription = "Close Lyrics") }
+                        }
+                        HorizontalDivider(modifier = Modifier.padding(vertical = 12.dp))
+                        LazyColumn(contentPadding = PaddingValues(bottom = 36.dp)) {
+                            item {
+                                Text(
+                                    text = currentLyricsText ?: "No embedded lyrics found in this audio file.",
+                                    style = MaterialTheme.typography.bodyLarge,
+                                    color = if (currentLyricsText != null) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                    }
+                }
             }
         }
     }
