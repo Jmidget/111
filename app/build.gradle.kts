@@ -16,21 +16,9 @@ android {
         versionName = "1.0"
     }
 
-    signingConfigs {
-        create("release") {
-            val ksFile = rootProject.file("release.keystore")
-            if (ksFile.exists()) {
-                storeFile = ksFile
-                storePassword = "otosession123"
-                keyAlias = "otosession"
-                keyPassword = "otosession123"
-            }
-        }
-    }
     buildTypes {
         release {
             isMinifyEnabled = false
-            signingConfig = signingConfigs.getByName("release")
         }
     }
 
