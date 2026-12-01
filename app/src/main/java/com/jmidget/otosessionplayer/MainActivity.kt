@@ -629,9 +629,9 @@ fun OtoSessionApp() {
                         modifier = Modifier
                             .fillMaxSize()
                             .background(Brush.verticalGradient(listOf(MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f), Color.Transparent)))
-                            .padding(horizontal = 24.dp, vertical = 4.dp)
+                            .padding(horizontal = 24.dp, vertical = 2.dp)
                     ) {
-                        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+                    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
                             IconButton(onClick = { showNowPlayingSheet = false }) {
                                 Icon(Icons.Rounded.KeyboardArrowDown, contentDescription = "Minimize", modifier = Modifier.size(30.dp))
                             }
@@ -642,23 +642,28 @@ fun OtoSessionApp() {
                                 textAlign = TextAlign.Center,
                                 modifier = Modifier.weight(1f)
                             )
+                            IconButton(onClick = {
+                                currentLyricsText = MusicRepository.extractEmbeddedLyrics(context, currentSong.contentUri)
+                                showLyricsSheet = true
+                            }) {
+                                Icon(Icons.Rounded.Lyrics, contentDescription = "Lyrics")
+                            }
                             IconButton(onClick = { showLiveQueueSheet = true }) {
                                 Icon(Icons.Rounded.QueueMusic, contentDescription = "Live Queue")
                             }
-                        }
-
-                        Spacer(Modifier.height(10.dp))
+                        }   
+                        Spacer(Modifier.height(6.dp))
                         AsyncImage(
                             model = currentSong.albumArtUri,
                             contentDescription = null,
                             contentScale = ContentScale.Crop,
-                            modifier = Modifier.size(270.dp).clip(RoundedCornerShape(24.dp)).background(MaterialTheme.colorScheme.primaryContainer)
+                            modifier = Modifier.size(235.dp).clip(RoundedCornerShape(24.dp)).background(MaterialTheme.colorScheme.primaryContainer)
                         )
-                        Spacer(Modifier.height(18.dp))
-                        Text(currentSong.title, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        Spacer(Modifier.height(4.dp))
-                        Text(currentSong.artist, style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         Spacer(Modifier.height(14.dp))
+                        Text(currentSong.title, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Spacer(Modifier.height(2.dp))
+                        Text(currentSong.artist, style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Spacer(Modifier.height(10.dp))
 
                         val curRepeat = activeSession?.repeatMode ?: 0
                         val curShuffle = activeSession?.isShuffle ?: false
@@ -680,9 +685,9 @@ fun OtoSessionApp() {
                             FilledIconButton(
                                 onClick = { if (isPlaying) controller?.pause() else controller?.play() },
                                 shape = CircleShape,
-                                modifier = Modifier.size(66.dp)
+                                modifier = Modifier.size(64.dp)
                             ) {
-                                Icon(if (isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow, contentDescription = null, modifier = Modifier.size(36.dp))
+                                Icon(if (isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow, contentDescription = null, modifier = Modifier.size(34.dp))
                             }
                             IconButton(onClick = { controller?.seekToNext() }) {
                                 Icon(Icons.Rounded.SkipNext, contentDescription = null, modifier = Modifier.size(34.dp))
@@ -706,9 +711,9 @@ fun OtoSessionApp() {
                             Text("-${formatDurationMs((durationMs - currentPosMs).coerceAtLeast(0L))}", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
 
-                        Spacer(Modifier.height(6.dp))
+                        Spacer(Modifier.height(4.dp))
                         Text(currentSong.formatInfo, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        Spacer(Modifier.height(10.dp))
+                        Spacer(Modifier.height(8.dp))
 
                         val speed = activeSession?.playbackSpeed ?: 1.0f
                         Surface(
@@ -718,7 +723,7 @@ fun OtoSessionApp() {
                         ) {
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
-                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp)
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 2.dp)
                             ) {
                                 Icon(Icons.Rounded.Speed, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(20.dp))
                                 Spacer(Modifier.width(8.dp))
@@ -742,33 +747,49 @@ fun OtoSessionApp() {
                         }
 
                         Spacer(Modifier.height(10.dp))
-
+                        
                         Row(
-                            horizontalArrangement = Arrangement.SpaceEvenly,
-                            modifier = Modifier.fillMaxWidth()
+                            horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
+                            modifier = Modifier.fillMaxWidth().padding(bottom = 12.dp)
                         ) {
-                            FilledTonalButton(onClick = { showSleepDialog = true }, shape = CircleShape) {
-                                Icon(Icons.Rounded.Bedtime, contentDescription = null, modifier = Modifier.size(18.dp))
-                                Spacer(Modifier.width(6.dp))
-                                Text(if (sleepTimerMinutesLeft > 0) "${sleepTimerMinutesLeft}m" else "Sleep")
+                            FilledTonalButton(
+                                onClick = { showSleepDialog = true },
+                                shape = CircleShape,
+                                contentPadding = PaddingValues(horizontal = 12.dp)
+                            ) {
+                                Icon(Icons.Rounded.Bedtime, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(4.dp))
+                                Text(if (sleepTimerMinutesLeft > 0) "${sleepTimerMinutesLeft}m" else "Sleep", style = MaterialTheme.typography.labelMedium)
                             }
-                            FilledTonalButton(onClick = { showLiveQueueSheet = true }, shape = CircleShape) {
-                                Icon(Icons.Rounded.QueueMusic, contentDescription = null, modifier = Modifier.size(18.dp))
-                                Spacer(Modifier.width(6.dp))
-                                Text("Queue (${liveQueueIds.size})")
+                            FilledTonalButton(
+                                onClick = { showLiveQueueSheet = true },
+                                shape = CircleShape,
+                                contentPadding = PaddingValues(horizontal = 12.dp)
+                            ) {
+                                Icon(Icons.Rounded.QueueMusic, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(4.dp))
+                                Text("Queue", style = MaterialTheme.typography.labelMedium)
                             }
-                            FilledTonalButton(onClick = {
-                                currentLyricsText = MusicRepository.extractEmbeddedLyrics(context, currentSong.contentUri)
-                                showLyricsSheet = true
-                            }, shape = CircleShape) {
-                                Icon(Icons.Rounded.Lyrics, contentDescription = null, modifier = Modifier.size(18.dp))
-                                Spacer(Modifier.width(6.dp))
-                                Text("Lyrics")
+                            FilledTonalButton(
+                                onClick = {
+                                    currentLyricsText = MusicRepository.extractEmbeddedLyrics(context, currentSong.contentUri)
+                                    showLyricsSheet = true
+                                },
+                                shape = CircleShape,
+                                contentPadding = PaddingValues(horizontal = 12.dp)
+                            ) {
+                                Icon(Icons.Rounded.Lyrics, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(4.dp))
+                                Text("Lyrics", style = MaterialTheme.typography.labelMedium)
                             }
-                            FilledTonalButton(onClick = { songsPendingPlaylistAdd = listOf(currentSong) }, shape = CircleShape) {
-                                Icon(Icons.Rounded.PlaylistAdd, contentDescription = null, modifier = Modifier.size(18.dp))
-                                Spacer(Modifier.width(6.dp))
-                                Text("Playlist")
+                            FilledTonalButton(
+                                onClick = { songsPendingPlaylistAdd = listOf(currentSong) },
+                                shape = CircleShape,
+                                contentPadding = PaddingValues(horizontal = 12.dp)
+                            ) {
+                                Icon(Icons.Rounded.PlaylistAdd, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(4.dp))
+                                Text("Add", style = MaterialTheme.typography.labelMedium)
                             }
                         }
                     }
