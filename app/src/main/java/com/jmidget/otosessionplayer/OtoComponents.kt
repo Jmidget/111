@@ -1,13 +1,17 @@
 package com.jmidget.otosessionplayer
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.ExperimentalFoundationApi
-import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.detectDragGestures
-import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
@@ -19,15 +23,20 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlin.math.roundToInt
 
 @Composable
 fun SongsWithFastScroller(
@@ -36,31 +45,48 @@ fun SongsWithFastScroller(
     selectedSongIds: Set<Long> = emptySet(),
     onSongClick: (Int) -> Unit,
     onSongLongClick: (Song) -> Unit = {},
-    onAddToSessionClick: (Song) -> Unit
+    headerContent: (@Composable () -> Unit)? = null
 ) {
     val listState = rememberLazyListState()
     val scope = rememberCoroutineScope()
-    val alphabet = remember { listOf("#") + ('A'..'Z').map { it.toString() } }
-    var activeLetter by remember { mutableStateOf<String?>(null) }
     val isSelectionMode = selectedSongIds.isNotEmpty()
+    var isDraggingThumb by remember { mutableStateOf(false) }
+    var showThumb by remember { mutableStateOf(false) }
+    var trackHeightPx by remember { mutableFloatStateOf(1f) }
 
-    val letterIndexMap = remember(songs) {
-        val map = mutableMapOf<String, Int>()
-        songs.forEachIndexed { idx, song ->
-            val first = song.title.trim().firstOrNull()?.uppercaseChar()
-            val key = if (first != null && first in 'A'..'Z') first.toString() else "#"
-            if (!map.containsKey(key)) map[key] = idx
+    LaunchedEffect(listState.isScrollInProgress, isDraggingThumb) {
+        if (listState.isScrollInProgress || isDraggingThumb) {
+            showThumb = true
+        } else {
+            delay(1200)
+            showThumb = false
         }
-        map
     }
 
-    Box(modifier = Modifier.fillMaxSize()) {
+    val totalItems = (songs.size + (if (headerContent != null) 1 else 0)).coerceAtLeast(1)
+    val scrollFraction by remember {
+        derivedStateOf {
+            if (totalItems <= 1) 0f
+            else (listState.firstVisibleItemIndex.toFloat() / (totalItems - 1).coerceAtLeast(1)).coerceIn(0f, 1f)
+        }
+    }
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .onSizeChanged { trackHeightPx = (it.height - 140).toFloat().coerceAtLeast(1f) }
+    ) {
         LazyColumn(
             state = listState,
-            contentPadding = PaddingValues(start = 16.dp, end = 34.dp, top = 8.dp, bottom = 110.dp),
+            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 110.dp),
             verticalArrangement = Arrangement.spacedBy(6.dp),
             modifier = Modifier.fillMaxSize()
         ) {
+            if (headerContent != null) {
+                item(key = "collapsing_header") {
+                    headerContent()
+                }
+            }
             itemsIndexed(songs, key = { _, s -> s.id }) { index, song ->
                 SongRowItem(
                     song = song,
@@ -68,75 +94,52 @@ fun SongsWithFastScroller(
                     isSelectionMode = isSelectionMode,
                     isSelected = selectedSongIds.contains(song.id),
                     onClick = { onSongClick(index) },
-                    onLongClick = { onSongLongClick(song) },
-                    onAddClick = { onAddToSessionClick(song) }
+                    onLongClick = { onSongLongClick(song) }
                 )
             }
         }
 
-        var railHeight by remember { mutableFloatStateOf(1f) }
-        Column(
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.SpaceEvenly,
+        AnimatedVisibility(
+            visible = showThumb && songs.size > 8,
+            enter = fadeIn(),
+            exit = fadeOut(),
             modifier = Modifier
-                .align(Alignment.CenterEnd)
-                .padding(end = 4.dp, top = 12.dp, bottom = 96.dp)
-                .width(24.dp)
-                .fillMaxHeight()
-                .clip(RoundedCornerShape(12.dp))
-                .background(MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.75f))
-                .onSizeChanged { railHeight = it.height.toFloat().coerceAtLeast(1f) }
-                .pointerInput(songs) {
-                    detectTapGestures { offset ->
-                        val idx = ((offset.y / railHeight) * alphabet.size).toInt().coerceIn(0, alphabet.lastIndex)
-                        val letter = alphabet[idx]
-                        activeLetter = letter
-                        letterIndexMap[letter]?.let { target -> scope.launch { listState.scrollToItem(target) } }
-                    }
-                }
-                .pointerInput(songs) {
-                    detectDragGestures(
-                        onDragEnd = { activeLetter = null },
-                        onDragCancel = { activeLetter = null }
-                    ) { change, _ ->
-                        change.consume()
-                        val idx = ((change.position.y / railHeight) * alphabet.size).toInt().coerceIn(0, alphabet.lastIndex)
-                        val letter = alphabet[idx]
-                        activeLetter = letter
-                        letterIndexMap[letter]?.let { target -> scope.launch { listState.scrollToItem(target) } }
-                    }
-                }
+                .align(Alignment.TopEnd)
+                .padding(end = 6.dp, top = 12.dp)
+                .offset { IntOffset(0, (scrollFraction * trackHeightPx).roundToInt()) }
         ) {
-            alphabet.forEach { letter ->
-                Text(
-                    text = letter,
-                    fontSize = 9.sp,
-                    fontWeight = if (activeLetter == letter) FontWeight.Bold else FontWeight.Medium,
-                    color = if (activeLetter == letter) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
-        }
-
-        if (activeLetter != null) {
-            Box(
-                contentAlignment = Alignment.Center,
+            Surface(
+                shape = CircleShape,
+                color = MaterialTheme.colorScheme.primary,
+                shadowElevation = 4.dp,
                 modifier = Modifier
-                    .align(Alignment.Center)
-                    .size(72.dp)
-                    .clip(RoundedCornerShape(24.dp))
-                    .background(MaterialTheme.colorScheme.primaryContainer)
+                    .size(34.dp)
+                    .pointerInput(songs.size, trackHeightPx) {
+                        detectVerticalDragGestures(
+                            onDragStart = { isDraggingThumb = true },
+                            onDragEnd = { isDraggingThumb = false },
+                            onDragCancel = { isDraggingThumb = false }
+                        ) { change, dragAmount ->
+                            change.consume()
+                            val currentOffset = scrollFraction * trackHeightPx
+                            val nextFrac = ((currentOffset + dragAmount) / trackHeightPx).coerceIn(0f, 1f)
+                            val targetIdx = (nextFrac * (totalItems - 1)).roundToInt().coerceIn(0, totalItems - 1)
+                            scope.launch { listState.scrollToItem(targetIdx) }
+                        }
+                    }
             ) {
-                Text(
-                    text = activeLetter!!,
-                    style = MaterialTheme.typography.headlineLarge,
-                    fontWeight = FontWeight.Bold,
-                    color = MaterialTheme.colorScheme.onPrimaryContainer
-                )
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(
+                        imageVector = Icons.Rounded.UnfoldMore,
+                        contentDescription = "Scroll",
+                        tint = MaterialTheme.colorScheme.onPrimary,
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
             }
         }
     }
 }
-
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun SongRowItem(
@@ -145,8 +148,7 @@ fun SongRowItem(
     isSelectionMode: Boolean = false,
     isSelected: Boolean = false,
     onClick: () -> Unit,
-    onLongClick: () -> Unit = {},
-    onAddClick: () -> Unit
+    onLongClick: () -> Unit = {}
 ) {
     val bgColor = when {
         isSelected -> MaterialTheme.colorScheme.tertiaryContainer
@@ -159,10 +161,7 @@ fun SongRowItem(
             .fillMaxWidth()
             .clip(RoundedCornerShape(16.dp))
             .background(bgColor)
-            .combinedClickable(
-                onClick = onClick,
-                onLongClick = onLongClick
-            )
+            .combinedClickable(onClick = onClick, onLongClick = onLongClick)
             .padding(10.dp)
     ) {
         if (isSelectionMode) {
@@ -185,7 +184,7 @@ fun SongRowItem(
                 tint = MaterialTheme.colorScheme.primary
             )
             AsyncImage(
-                model = song.albumArtUri,
+                model = TrackArtRequest(song.contentUri, song.albumArtUri),
                 contentDescription = null,
                 contentScale = ContentScale.Crop,
                 modifier = Modifier.fillMaxSize()
@@ -208,19 +207,15 @@ fun SongRowItem(
                 overflow = TextOverflow.Ellipsis
             )
         }
-        if (!isSelectionMode) {
-            IconButton(onClick = onAddClick) {
-                Icon(Icons.Rounded.PlaylistAdd, contentDescription = "Add to Playlist Session")
-            }
-        }
     }
 }
 @Composable
 fun FoldersBrowser(
     allSongs: List<Song>,
     currentSongId: Long?,
+    selectedSongIds: Set<Long> = emptySet(),
     onPlayFolderSongs: (List<Song>, Int) -> Unit,
-    onAddToSessionClick: (Song) -> Unit
+    onSongLongClick: (Song) -> Unit = {}
 ) {
     val folders = remember(allSongs) {
         allSongs.groupBy { it.folderPath }
@@ -240,22 +235,22 @@ fun FoldersBrowser(
                     modifier = Modifier
                         .fillMaxWidth()
                         .clip(RoundedCornerShape(18.dp))
-                        .background(MaterialTheme.colorScheme.surfaceContainer)
+                        .background(MaterialTheme.colorScheme.surfaceContainerLow)
                         .clickable { selectedFolderPath = path }
                         .padding(14.dp)
                 ) {
                     Box(
                         contentAlignment = Alignment.Center,
                         modifier = Modifier
-                            .size(44.dp)
-                            .clip(CircleShape)
-                            .background(MaterialTheme.colorScheme.primaryContainer)
+                            .size(46.dp)
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(MaterialTheme.colorScheme.secondaryContainer)
                     ) {
-                        Icon(Icons.Rounded.Folder, contentDescription = null, tint = MaterialTheme.colorScheme.onPrimaryContainer)
+                        Icon(Icons.Rounded.Folder, contentDescription = null, tint = MaterialTheme.colorScheme.onSecondaryContainer)
                     }
                     Spacer(Modifier.width(14.dp))
                     Column(modifier = Modifier.weight(1f)) {
-                        Text(name, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(name, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
                         Text("${songsInFolder.size} tracks • $path", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                     Icon(Icons.Rounded.ChevronRight, contentDescription = null)
@@ -264,16 +259,11 @@ fun FoldersBrowser(
         }
     } else {
         val folderSongs = folders.firstOrNull { it.first == selectedFolderPath }?.third.orEmpty()
-        val folderTitle = folders.firstOrNull { it.first == selectedFolderPath }?.second ?: "Folder"
+        val folderName = folders.firstOrNull { it.first == selectedFolderPath }?.second ?: "Folder"
         Column(modifier = Modifier.fillMaxSize()) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp)
-            ) {
-                IconButton(onClick = { selectedFolderPath = null }) {
-                    Icon(Icons.Rounded.ArrowBack, contentDescription = "Back to Folders")
-                }
-                Text(folderTitle, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp)) {
+                IconButton(onClick = { selectedFolderPath = null }) { Icon(Icons.Rounded.ArrowBack, contentDescription = "Back") }
+                Text("$folderName (${folderSongs.size})", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
                 FilledTonalButton(onClick = { if (folderSongs.isNotEmpty()) onPlayFolderSongs(folderSongs, 0) }) {
                     Icon(Icons.Rounded.PlayArrow, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(4.dp))
@@ -283,14 +273,137 @@ fun FoldersBrowser(
             SongsWithFastScroller(
                 songs = folderSongs,
                 currentSongId = currentSongId,
+                selectedSongIds = selectedSongIds,
                 onSongClick = { idx -> onPlayFolderSongs(folderSongs, idx) },
-                onAddToSessionClick = onAddToSessionClick
+                onSongLongClick = onSongLongClick
             )
         }
     }
 }
-// --- PASTE THIS AT THE VERY BOTTOM OF OtoComponents.kt ---
+@Composable
+fun CollapsingDiagonalPlaylistHeader(
+    playlistName: String,
+    songs: List<Song>,
+    hasSavedSession: Boolean,
+    onBack: () -> Unit,
+    onPlayOrResume: () -> Unit,
+    onShufflePlaylist: () -> Unit,
+    onDeletePlaylist: (() -> Unit)?
+) {
+    val totalMs = remember(songs) { songs.sumOf { it.durationMs } }
+    val tileSongs = remember(songs) {
+        if (songs.isEmpty()) emptyList()
+        else List(6) { idx -> songs[idx % songs.size] }
+    }
 
+    Column(modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp)) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(210.dp)
+                .clip(RoundedCornerShape(24.dp))
+                .background(MaterialTheme.colorScheme.surfaceContainerHigh)
+        ) {
+            if (tileSongs.isNotEmpty()) {
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .rotate(-16f)
+                        .offset(x = (-12).dp, y = (-18).dp)
+                ) {
+                    for (col in 0..2) {
+                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            for (row in 0..1) {
+                                val s = tileSongs[(col * 2 + row) % tileSongs.size]
+                                AsyncImage(
+                                    model = TrackArtRequest(s.contentUri, s.albumArtUri),
+                                    contentDescription = null,
+                                    contentScale = ContentScale.Crop,
+                                    modifier = Modifier
+                                        .size(112.dp)
+                                        .clip(RoundedCornerShape(18.dp))
+                                        .background(MaterialTheme.colorScheme.primaryContainer)
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(
+                        Brush.verticalGradient(
+                            colors = listOf(
+                                Color.Black.copy(alpha = 0.25f),
+                                Color.Transparent,
+                                MaterialTheme.colorScheme.background
+                            )
+                        )
+                    )
+            )
+
+            FilledTonalIconButton(
+                onClick = onBack,
+                shape = CircleShape,
+                modifier = Modifier.align(Alignment.TopStart).padding(10.dp).size(38.dp)
+            ) {
+                Icon(Icons.Rounded.ArrowBack, contentDescription = "Back to Playlists")
+            }
+
+            if (onDeletePlaylist != null) {
+                FilledTonalIconButton(
+                    onClick = onDeletePlaylist,
+                    shape = CircleShape,
+                    modifier = Modifier.align(Alignment.TopEnd).padding(10.dp).size(38.dp)
+                ) {
+                    Icon(Icons.Rounded.DeleteOutline, contentDescription = "Delete Playlist", tint = MaterialTheme.colorScheme.error)
+                }
+            }
+        }
+
+        Spacer(Modifier.height(6.dp))
+        Text(
+            text = playlistName,
+            style = MaterialTheme.typography.headlineMedium,
+            fontWeight = FontWeight.Bold,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+        Text(
+            text = "${songs.size} Songs • ${formatDurationMs(totalMs)}",
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+        Spacer(Modifier.height(12.dp))
+
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Button(
+                onClick = onPlayOrResume,
+                shape = CircleShape,
+                contentPadding = PaddingValues(horizontal = 24.dp, vertical = 12.dp)
+            ) {
+                Icon(Icons.Rounded.PlayArrow, contentDescription = null, modifier = Modifier.size(20.dp))
+                Spacer(Modifier.width(6.dp))
+                Text(if (hasSavedSession) "Resume" else "Play all", fontWeight = FontWeight.Bold)
+            }
+
+            FilledTonalIconButton(
+                onClick = onShufflePlaylist,
+                shape = CircleShape,
+                modifier = Modifier.size(46.dp)
+            ) {
+                Icon(Icons.Rounded.Shuffle, contentDescription = "Shuffle Playlist")
+            }
+        }
+    }
+}
 @Composable
 fun PlaylistsCollageGrid(
     sessions: List<PlaylistSession>,
@@ -300,8 +413,8 @@ fun PlaylistsCollageGrid(
     onPlaySession: (PlaylistSession) -> Unit,
     onCreateNewPlaylist: () -> Unit
 ) {
-    androidx.compose.foundation.lazy.grid.LazyVerticalGrid(
-        columns = androidx.compose.foundation.lazy.grid.GridCells.Fixed(2),
+    LazyVerticalGrid(
+        columns = GridCells.Fixed(2),
         contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 110.dp),
         horizontalArrangement = Arrangement.spacedBy(14.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp),
@@ -312,10 +425,8 @@ fun PlaylistsCollageGrid(
             val sessionSongs = remember(session.songIds, songMap) {
                 session.songIds.mapNotNull { songMap[it] }
             }
-            val coverUris = remember(sessionSongs) {
-                sessionSongs.map { it.albumArtUri }.distinct().take(5).ifEmpty {
-                    sessionSongs.take(5).map { it.albumArtUri }
-                }
+            val tileSongs = remember(sessionSongs) {
+                sessionSongs.distinctBy { it.albumId }.take(5).ifEmpty { sessionSongs.take(5) }
             }
             val isActive = session.id == activeSessionId
 
@@ -324,7 +435,6 @@ fun PlaylistsCollageGrid(
                     .fillMaxWidth()
                     .clickable { onSelectSession(session) }
             ) {
-                // Rounded Square 5-Cover Diagonal Collage Card
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -335,7 +445,7 @@ fun PlaylistsCollageGrid(
                             else MaterialTheme.colorScheme.surfaceContainerHigh
                         )
                 ) {
-                    if (coverUris.isEmpty()) {
+                    if (tileSongs.isEmpty()) {
                         Icon(
                             imageVector = Icons.Rounded.QueueMusic,
                             contentDescription = null,
@@ -343,7 +453,6 @@ fun PlaylistsCollageGrid(
                             modifier = Modifier.size(48.dp).align(Alignment.Center)
                         )
                     } else {
-                        // Diagonal 5-tile collage layout matching Oto Music
                         val tilePositions = listOf(
                             Alignment.TopStart,
                             Alignment.TopEnd,
@@ -351,11 +460,11 @@ fun PlaylistsCollageGrid(
                             Alignment.BottomStart,
                             Alignment.BottomEnd
                         )
-                        coverUris.forEachIndexed { idx, uri ->
+                        tileSongs.forEachIndexed { idx, s ->
                             val align = tilePositions[idx % tilePositions.size]
                             val tileSize = if (idx == 2) 0.56f else 0.50f
                             AsyncImage(
-                                model = uri,
+                                model = TrackArtRequest(s.contentUri, s.albumArtUri),
                                 contentDescription = null,
                                 contentScale = ContentScale.Crop,
                                 modifier = Modifier
@@ -366,7 +475,6 @@ fun PlaylistsCollageGrid(
                         }
                     }
 
-                    // Circular Play Overlay Button in Bottom-Left Corner
                     FilledIconButton(
                         onClick = { onPlaySession(session) },
                         shape = CircleShape,
@@ -399,7 +507,6 @@ fun PlaylistsCollageGrid(
             }
         }
 
-        // "+ New Playlist" Card
         item {
             Column(
                 modifier = Modifier
@@ -433,8 +540,9 @@ fun PlaylistsCollageGrid(
 fun AlbumsBrowser(
     allSongs: List<Song>,
     currentSongId: Long?,
+    selectedSongIds: Set<Long> = emptySet(),
     onPlayAlbumSongs: (List<Song>, Int) -> Unit,
-    onAddToSessionClick: (Song) -> Unit
+    onSongLongClick: (Song) -> Unit = {}
 ) {
     val albums = remember(allSongs) {
         allSongs.groupBy { it.album }
@@ -444,8 +552,8 @@ fun AlbumsBrowser(
     var selectedAlbum by remember { mutableStateOf<String?>(null) }
 
     if (selectedAlbum == null) {
-        androidx.compose.foundation.lazy.grid.LazyVerticalGrid(
-            columns = androidx.compose.foundation.lazy.grid.GridCells.Fixed(2),
+        LazyVerticalGrid(
+            columns = GridCells.Fixed(2),
             contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 110.dp),
             horizontalArrangement = Arrangement.spacedBy(14.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp),
@@ -453,7 +561,7 @@ fun AlbumsBrowser(
         ) {
             items(albums.size) { idx ->
                 val (albumName, artistName, songsInAlbum) = albums[idx]
-                val coverUri = songsInAlbum.firstOrNull()?.albumArtUri
+                val firstSong = songsInAlbum.firstOrNull()
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -468,12 +576,14 @@ fun AlbumsBrowser(
                             .background(MaterialTheme.colorScheme.surfaceContainerHigh)
                     ) {
                         Icon(Icons.Rounded.Album, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(48.dp))
-                        AsyncImage(
-                            model = coverUri,
-                            contentDescription = null,
-                            contentScale = ContentScale.Crop,
-                            modifier = Modifier.fillMaxSize()
-                        )
+                        if (firstSong != null) {
+                            AsyncImage(
+                                model = TrackArtRequest(firstSong.contentUri, firstSong.albumArtUri),
+                                contentDescription = null,
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier.fillMaxSize()
+                            )
+                        }
                     }
                     Spacer(Modifier.height(6.dp))
                     Text(albumName, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -496,19 +606,20 @@ fun AlbumsBrowser(
             SongsWithFastScroller(
                 songs = albumSongs,
                 currentSongId = currentSongId,
+                selectedSongIds = selectedSongIds,
                 onSongClick = { idx -> onPlayAlbumSongs(albumSongs, idx) },
-                onAddToSessionClick = onAddToSessionClick
+                onSongLongClick = onSongLongClick
             )
         }
     }
 }
-
 @Composable
 fun ArtistsBrowser(
     allSongs: List<Song>,
     currentSongId: Long?,
+    selectedSongIds: Set<Long> = emptySet(),
     onPlayArtistSongs: (List<Song>, Int) -> Unit,
-    onAddToSessionClick: (Song) -> Unit
+    onSongLongClick: (Song) -> Unit = {}
 ) {
     val artists = remember(allSongs) {
         allSongs.groupBy { it.artist }
@@ -565,8 +676,9 @@ fun ArtistsBrowser(
             SongsWithFastScroller(
                 songs = artistSongs,
                 currentSongId = currentSongId,
+                selectedSongIds = selectedSongIds,
                 onSongClick = { idx -> onPlayArtistSongs(artistSongs, idx) },
-                onAddToSessionClick = onAddToSessionClick
+                onSongLongClick = onSongLongClick
             )
         }
     }
