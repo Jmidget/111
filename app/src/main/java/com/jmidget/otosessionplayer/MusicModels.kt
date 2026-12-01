@@ -167,6 +167,7 @@ object MusicRepository {
         } catch (_: Throwable) {
             null
         }
+    }
 }
 
 object SessionStore {
