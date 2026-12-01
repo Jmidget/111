@@ -87,3 +87,25 @@ fun formatDurationMs(ms: Long): String {
     val secs = totalSecs % 60L
     return String.format("%02d:%02d", mins, secs)
 }
+
+suspend fun loadSongBitmap(context: Context, song: Song): android.graphics.Bitmap? {
+    return withContext(Dispatchers.IO) {
+        try {
+            val mmr = android.media.MediaMetadataRetriever()
+            mmr.setDataSource(context, song.contentUri)
+            val pic = mmr.embeddedPicture
+            mmr.release()
+            if (pic != null && pic.isNotEmpty()) {
+                return@withContext BitmapFactory.decodeByteArray(pic, 0, pic.size)
+            }
+        } catch (_: Throwable) {}
+
+        try {
+            context.contentResolver.openInputStream(song.albumArtUri)?.use { stream ->
+                BitmapFactory.decodeStream(stream)
+            }
+        } catch (_: Throwable) {
+            null
+        }
+    }
+}
