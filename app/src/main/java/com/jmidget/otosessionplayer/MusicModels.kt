@@ -104,69 +104,69 @@ object MusicRepository {
         }
         return songs.sortedBy { it.title.lowercase() }
     }
-    fun extractEmbeddedLyrics(context: Context, songUri: Uri): String? {
-        try {
-            val mmr = MediaMetadataRetriever()
-            mmr.setDataSource(context, songUri)
-            mmr.release()
-        } catch (_: Exception) {}
 
-        try {
+    fun extractEmbeddedLyrics(context: Context, songUri: Uri): String? {
+        return try {
             context.contentResolver.openInputStream(songUri)?.use { stream ->
                 val bytes = stream.readNBytes(262144)
-                if (bytes.size > 10 && bytes[0] == 0x49.toByte() && bytes[1] == 0x44.toByte() && bytes[2] == 0x33.toByte()) {
-                    val version = bytes[3].toInt()
-                    val tagSize = ((bytes[6].toInt() and 0x7F) shl 21) or
-                        ((bytes[7].toInt() and 0x7F) shl 14) or
-                        ((bytes[8].toInt() and 0x7F) shl 7) or
-                        (bytes[9].toInt() and 0x7F)
-                    val limit = minOf(bytes.size, tagSize + 10)
-                    var pos = 10
-                    if ((bytes[5].toInt() and 0x40) != 0) pos += 10
+                if (bytes.size <= 10) return null
+                if (bytes[0] != 0x49.toByte() || bytes[1] != 0x44.toByte() || bytes[2] != 0x33.toByte()) {
+                    return null
+                }
+                val version = bytes[3].toInt() and 0xFF
+                val flags = bytes[5].toInt() and 0xFF
+                val tagSize = ((bytes[6].toInt() and 0x7F) shl 21) or
+                    ((bytes[7].toInt() and 0x7F) shl 14) or
+                    ((bytes[8].toInt() and 0x7F) shl 7) or
+                    (bytes[9].toInt() and 0x7F)
+                val limit = minOf(bytes.size, tagSize + 10)
+                var pos = 10
+                if ((flags and 0x40) != 0) pos += 10
 
-                    while (pos + 10 < limit) {
-                        val id = String(bytes, pos, 4, Charsets.ISO_8859_1)
-                        if (!id.matches(Regex("[A-Z0-9]{4}"))) break
-                        val size = if (version == 4) {
-                            ((bytes[pos + 4].toInt() and 0x7F) shl 21) or
-                                ((bytes[pos + 5].toInt() and 0x7F) shl 14) or
-                                ((bytes[pos + 6].toInt() and 0x7F) shl 7) or
-                                (bytes[pos + 7].toInt() and 0x7F)
-                        } else {
-                            ((bytes[pos + 4].toInt() and 0xFF) shl 24) or
-                                ((bytes[pos + 5].toInt() and 0xFF) shl 16) or
-                                ((bytes[pos + 6].toInt() and 0xFF) shl 8) or
-                                (bytes[pos + 7].toInt() and 0xFF)
-                        }
-                        if (size <= 1 || pos + 10 + size > limit) break
-                        if (id == "USLT") {
-                            val enc = bytes[pos + 10].toInt()
-                            val charset = when (enc) {
-                                1, 2 -> Charsets.UTF_16
-                                3 -> Charsets.UTF_8
-                                else -> Charsets.ISO_8859_1
-                            }
-                            var textStart = pos + 14
-                            while (textStart < pos + 10 + size && bytes[textStart] != 0.toByte()) {
-                                textStart++
-                            }
-                            while (textStart < pos + 10 + size && bytes[textStart] == 0.toByte()) {
-                                textStart++
-                            }
-                            if (textStart < pos + 10 + size) {
-                                val raw = String(bytes, textStart, (pos + 10 + size) - textStart, charset)
-                                    .replace("\u0000", "")
-                                    .trim()
-                                if (raw.isNotEmpty()) return raw
-                            }
-                        }
-                        pos += 10 + size
+                while (pos + 10 < limit) {
+                    val id = String(bytes, pos, 4, Charsets.ISO_8859_1)
+                    if (!id.matches(Regex("[A-Z0-9]{4}"))) break
+                    val size = if (version == 4) {
+                        ((bytes[pos + 4].toInt() and 0x7F) shl 21) or
+                            ((bytes[pos + 5].toInt() and 0x7F) shl 14) or
+                            ((bytes[pos + 6].toInt() and 0x7F) shl 7) or
+                            (bytes[pos + 7].toInt() and 0x7F)
+                    } else {
+                        ((bytes[pos + 4].toInt() and 0xFF) shl 24) or
+                            ((bytes[pos + 5].toInt() and 0xFF) shl 16) or
+                            ((bytes[pos + 6].toInt() and 0xFF) shl 8) or
+                            (bytes[pos + 7].toInt() and 0xFF)
                     }
+                    if (size <= 1 || pos + 10 + size > limit) break
+                    if (id == "USLT") {
+                        val enc = bytes[pos + 10].toInt() and 0xFF
+                        val charset = when (enc) {
+                            1, 2 -> Charsets.UTF_16
+                            3 -> Charsets.UTF_8
+                            else -> Charsets.ISO_8859_1
+                        }
+                        var textStart = pos + 14
+                        val frameEnd = pos + 10 + size
+                        while (textStart < frameEnd && bytes[textStart] != 0.toByte()) {
+                            textStart++
+                        }
+                        while (textStart < frameEnd && bytes[textStart] == 0.toByte()) {
+                            textStart++
+                        }
+                        if (textStart < frameEnd) {
+                            val raw = String(bytes, textStart, frameEnd - textStart, charset)
+                                .replace("\u0000", "")
+                                .trim()
+                            if (raw.isNotEmpty()) return raw
+                        }
+                    }
+                    pos += 10 + size
                 }
             }
-        } catch (_: Exception) {}
-        return null
-    }
+            null
+        } catch (_: Throwable) {
+            null
+        }
 }
 
 object SessionStore {
