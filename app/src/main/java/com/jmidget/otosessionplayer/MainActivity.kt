@@ -83,10 +83,11 @@ fun OtoSessionApp() {
     var dynamicThemeEnabled by remember { mutableStateOf(true) }
     var seedColor by remember { mutableStateOf(Color(0xFF7D5260)) }
 
+    var selectedSongIds by remember { mutableStateOf<Set<Long>>(emptySet()) }
+    var songsPendingPlaylistAdd by remember { mutableStateOf<List<Song>>(emptyList()) }
     var showNewSessionDialog by remember { mutableStateOf(false) }
-    var songToAddToSession by remember { mutableStateOf<Song?>(null) }
     var showNowPlayingSheet by remember { mutableStateOf(false) }
-    var showSpeedDialog by remember { mutableStateOf(false) }
+    var showLiveQueueSheet by remember { mutableStateOf(false) }
     var sleepTimerMinutesLeft by remember { mutableIntStateOf(0) }
     var showSleepDialog by remember { mutableStateOf(false) }
 
@@ -95,7 +96,7 @@ fun OtoSessionApp() {
     var currentPosMs by remember { mutableLongStateOf(0L) }
     var durationMs by remember { mutableLongStateOf(0L) }
     var currentSongId by remember { mutableStateOf<Long?>(null) }
-
+    var liveQueueIds by remember { mutableStateOf<List<Long>>(emptyList()) }
     DisposableEffect(Unit) {
         val token = SessionToken(context, ComponentName(context, PlaybackService::class.java))
         val future = MediaController.Builder(context, token).buildAsync()
@@ -112,6 +113,7 @@ fun OtoSessionApp() {
         }, MoreExecutors.directExecutor())
         onDispose { controller?.release() }
     }
+
     val visibleLibrarySongs = remember(rawAllSongs, allowedFolders) {
         if (allowedFolders.isEmpty()) rawAllSongs
         else rawAllSongs.filter { allowedFolders.contains(it.folderPath) }
@@ -149,10 +151,10 @@ fun OtoSessionApp() {
                 currentPosMs = mc.currentPosition.coerceAtLeast(0L)
                 if (mc.duration > 0) durationMs = mc.duration
             }
-            delay(1000)
+            delay(500)
             if (sleepTimerMinutesLeft > 0 && isPlaying) {
                 tickCounter++
-                if (tickCounter >= 60) {
+                if (tickCounter >= 120) {
                     tickCounter = 0
                     sleepTimerMinutesLeft--
                     if (sleepTimerMinutesLeft == 0) controller?.pause()
@@ -167,6 +169,7 @@ fun OtoSessionApp() {
         val mc = controller ?: return
         if (queueSongs.isEmpty()) return
         val safeIdx = startIndex.coerceIn(0, queueSongs.lastIndex)
+        liveQueueIds = queueSongs.map { it.id }
 
         val mediaItems = queueSongs.map { s ->
             MediaItem.Builder()
@@ -216,6 +219,7 @@ fun OtoSessionApp() {
         } else {
             mc?.stop()
             mc?.clearMediaItems()
+            liveQueueIds = emptyList()
             currentSongId = null
         }
     }
@@ -239,6 +243,10 @@ fun OtoSessionApp() {
         sessions = sessions.map { if (it.id == cur.id) it.copy(repeatMode = nextRepeat) else it }
         SessionStore.saveSessions(context, sessions, activeSessionId)
     }
+
+    fun toggleSongSelection(songId: Long) {
+        selectedSongIds = if (selectedSongIds.contains(songId)) selectedSongIds - songId else selectedSongIds + songId
+    }
     MaterialTheme(colorScheme = colorScheme) {
         Surface(modifier = Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
             if (!hasPermission) {
@@ -259,34 +267,65 @@ fun OtoSessionApp() {
             Scaffold(
                 topBar = {
                     Column(modifier = Modifier.fillMaxWidth().statusBarsPadding().padding(top = 8.dp)) {
-                        Surface(
-                            shape = CircleShape,
-                            color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp).height(52.dp)
-                        ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                modifier = Modifier.fillMaxSize().padding(horizontal = 12.dp)
+                        if (selectedSongIds.isNotEmpty()) {
+                            Surface(
+                                shape = CircleShape,
+                                color = MaterialTheme.colorScheme.tertiaryContainer,
+                                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp).height(52.dp)
                             ) {
-                                Icon(Icons.Rounded.Menu, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
-                                Spacer(Modifier.width(10.dp))
-                                Box(modifier = Modifier.weight(1f)) {
-                                    if (searchQuery.isEmpty()) {
-                                        Text("Search your music", color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodyLarge)
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    modifier = Modifier.fillMaxSize().padding(horizontal = 8.dp)
+                                ) {
+                                    IconButton(onClick = { selectedSongIds = emptySet() }) {
+                                        Icon(Icons.Rounded.Close, contentDescription = "Cancel Selection")
                                     }
-                                    androidx.compose.foundation.text.BasicTextField(
-                                        value = searchQuery,
-                                        onValueChange = { searchQuery = it },
-                                        singleLine = true,
-                                        textStyle = MaterialTheme.typography.bodyLarge.copy(color = MaterialTheme.colorScheme.onSurface),
-                                        modifier = Modifier.fillMaxWidth()
-                                    )
+                                    Text("${selectedSongIds.size} selected", fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+                                    TextButton(onClick = {
+                                        selectedSongIds = visibleLibrarySongs.map { it.id }.toSet()
+                                    }) { Text("All") }
+                                    FilledTonalButton(
+                                        onClick = {
+                                            songsPendingPlaylistAdd = selectedSongIds.mapNotNull { songMap[it] }
+                                        },
+                                        shape = CircleShape
+                                    ) {
+                                        Icon(Icons.Rounded.PlaylistAdd, contentDescription = null, modifier = Modifier.size(18.dp))
+                                        Spacer(Modifier.width(4.dp))
+                                        Text("Add")
+                                    }
                                 }
-                                if (searchQuery.isNotEmpty()) {
-                                    IconButton(onClick = { searchQuery = "" }) { Icon(Icons.Rounded.Close, contentDescription = null) }
-                                }
-                                IconButton(onClick = { isDarkMode = !isDarkMode }) {
-                                    Icon(if (isDarkMode) Icons.Rounded.LightMode else Icons.Rounded.DarkMode, contentDescription = "Toggle Dark Mode")
+                            }
+                        } else {
+                            Surface(
+                                shape = CircleShape,
+                                color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp).height(52.dp)
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    modifier = Modifier.fillMaxSize().padding(horizontal = 12.dp)
+                                ) {
+                                    Icon(Icons.Rounded.Menu, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    Spacer(Modifier.width(10.dp))
+                                    Box(modifier = Modifier.weight(1f)) {
+                                        if (searchQuery.isEmpty()) {
+                                            Text("Search your music", color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodyLarge)
+                                        }
+                                        androidx.compose.foundation.text.BasicTextField(
+                                            value = searchQuery,
+                                            onValueChange = { searchQuery = it },
+                                            singleLine = true,
+                                            textStyle = MaterialTheme.typography.bodyLarge.copy(color = MaterialTheme.colorScheme.onSurface),
+                                            modifier = Modifier.fillMaxWidth()
+                                        )
+                                    }
+                                    if (searchQuery.isNotEmpty()) {
+                                        IconButton(onClick = { searchQuery = "" }) { Icon(Icons.Rounded.Close, contentDescription = null) }
+                                    }
+                                    IconButton(onClick = { isDarkMode = !isDarkMode }) {
+                                        Icon(if (isDarkMode) Icons.Rounded.LightMode else Icons.Rounded.DarkMode, contentDescription = "Toggle Dark Mode")
+                                    }
                                 }
                             }
                         }
@@ -362,12 +401,6 @@ fun OtoSessionApp() {
                             NavigationBarItem(
                                 selected = selectedTab == 2,
                                 onClick = { selectedTab = 2 },
-                                icon = { Icon(Icons.Rounded.QueueMusic, contentDescription = null) },
-                                label = { Text("Queue") }
-                            )
-                            NavigationBarItem(
-                                selected = selectedTab == 3,
-                                onClick = { selectedTab = 3 },
                                 icon = { Icon(Icons.Rounded.Tune, contentDescription = null) },
                                 label = { Text("Settings") }
                             )
@@ -398,6 +431,8 @@ fun OtoSessionApp() {
                                     label = { Text(if (sortByDateAdded) "DATE ADDED ↓" else "TITLE ↑", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold) },
                                     shape = CircleShape
                                 )
+                                Spacer(Modifier.width(8.dp))
+                                Text("Long-press to multi-select", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                 Spacer(Modifier.weight(1f))
                                 FilledTonalIconButton(
                                     onClick = {
@@ -415,12 +450,20 @@ fun OtoSessionApp() {
                             SongsWithFastScroller(
                                 songs = displayedSongs,
                                 currentSongId = currentSongId,
+                                selectedSongIds = selectedSongIds,
                                 onSongClick = { idx ->
-                                    val lib = sessions.firstOrNull { it.isLibrary } ?: activeSession ?: return@SongsWithFastScroller
-                                    activeSessionId = lib.id
-                                    playQueueInSession(lib, displayedSongs, idx)
+                                    val clickedSong = displayedSongs[idx]
+                                    if (selectedSongIds.isNotEmpty()) {
+                                        toggleSongSelection(clickedSong.id)
+                                    } else {
+                                        val lib = sessions.firstOrNull { it.isLibrary } ?: activeSession ?: return@SongsWithFastScroller
+                                        activeSessionId = lib.id
+                                        playQueueInSession(lib, displayedSongs, idx)
+                                        showNowPlayingSheet = true
+                                    }
                                 },
-                                onAddToSessionClick = { song -> songToAddToSession = song }
+                                onSongLongClick = { song -> toggleSongSelection(song.id) },
+                                onAddToSessionClick = { song -> songsPendingPlaylistAdd = listOf(song) }
                             )
                         }
 
@@ -428,61 +471,14 @@ fun OtoSessionApp() {
                             allSongs = displayedSongs,
                             currentSongId = currentSongId,
                             onPlayFolderSongs = { folderSongs, idx ->
-                                activeSession?.let { playQueueInSession(it, folderSongs, idx) }
+                                activeSession?.let {
+                                    playQueueInSession(it, folderSongs, idx)
+                                    showNowPlayingSheet = true
+                                }
                             },
-                            onAddToSessionClick = { song -> songToAddToSession = song }
+                            onAddToSessionClick = { song -> songsPendingPlaylistAdd = listOf(song) }
                         )
                         2 -> {
-                            val sessionSongs = remember(activeSession, songMap) {
-                                activeSession?.songIds?.mapNotNull { songMap[it] }.orEmpty()
-                            }
-                            if (sessionSongs.isEmpty()) {
-                                Box(contentAlignment = Alignment.Center, modifier = Modifier.fillMaxSize()) {
-                                    Text("Queue is empty — tap + on any song to add it to ${activeSession?.name}")
-                                }
-                            } else {
-                                LazyColumn(
-                                    contentPadding = PaddingValues(16.dp),
-                                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                                ) {
-                                    itemsIndexed(sessionSongs) { idx, song ->
-                                        Row(
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            modifier = Modifier
-                                                .fillMaxWidth()
-                                                .clip(RoundedCornerShape(16.dp))
-                                                .background(if (song.id == currentSongId) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainerLow)
-                                                .clickable { activeSession?.let { playQueueInSession(it, sessionSongs, idx) } }
-                                                .padding(10.dp)
-                                        ) {
-                                            Text("${idx + 1}", modifier = Modifier.width(28.dp), fontWeight = FontWeight.Bold)
-                                            Column(modifier = Modifier.weight(1f)) {
-                                                Text(song.title, maxLines = 1, overflow = TextOverflow.Ellipsis, fontWeight = FontWeight.Medium)
-                                                Text("${song.artist} • ${formatDurationMs(song.durationMs)}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                            }
-                                            IconButton(enabled = idx > 0, onClick = {
-                                                val cur = activeSession ?: return@IconButton
-                                                val mutable = cur.songIds.toMutableList()
-                                                val moved = mutable.removeAt(idx)
-                                                mutable.add(idx - 1, moved)
-                                                sessions = sessions.map { if (it.id == cur.id) it.copy(songIds = mutable) else it }
-                                                SessionStore.saveSessions(context, sessions, activeSessionId)
-                                            }) { Icon(Icons.Rounded.KeyboardArrowUp, contentDescription = "Move Up") }
-                                            IconButton(enabled = idx < sessionSongs.lastIndex, onClick = {
-                                                val cur = activeSession ?: return@IconButton
-                                                val mutable = cur.songIds.toMutableList()
-                                                val moved = mutable.removeAt(idx)
-                                                mutable.add(idx + 1, moved)
-                                                sessions = sessions.map { if (it.id == cur.id) it.copy(songIds = mutable) else it }
-                                                SessionStore.saveSessions(context, sessions, activeSessionId)
-                                            }) { Icon(Icons.Rounded.KeyboardArrowDown, contentDescription = "Move Down") }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-
-                        3 -> {
                             val allDetectedFolders = remember(rawAllSongs) {
                                 rawAllSongs.groupBy { it.folderPath }
                                     .map { (path, list) -> Triple(path, list.firstOrNull()?.folderName ?: "Folder", list.size) }
@@ -549,30 +545,47 @@ fun OtoSessionApp() {
                 }
             }
             if (showNowPlayingSheet && currentSong != null) {
+                val fullSheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
                 ModalBottomSheet(
                     onDismissRequest = { showNowPlayingSheet = false },
+                    sheetState = fullSheetState,
                     containerColor = MaterialTheme.colorScheme.surface
                 ) {
                     Column(
                         horizontalAlignment = Alignment.CenterHorizontally,
                         modifier = Modifier
-                            .fillMaxWidth()
+                            .fillMaxSize()
                             .background(Brush.verticalGradient(listOf(MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f), Color.Transparent)))
-                            .padding(horizontal = 24.dp, vertical = 8.dp)
+                            .padding(horizontal = 24.dp, vertical = 4.dp)
                     ) {
-                        Text(activeSession?.name ?: "Now Playing", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
-                        Spacer(Modifier.height(18.dp))
+                        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+                            IconButton(onClick = { showNowPlayingSheet = false }) {
+                                Icon(Icons.Rounded.KeyboardArrowDown, contentDescription = "Minimize", modifier = Modifier.size(30.dp))
+                            }
+                            Text(
+                                text = activeSession?.name ?: "Now Playing",
+                                style = MaterialTheme.typography.labelLarge,
+                                color = MaterialTheme.colorScheme.primary,
+                                textAlign = TextAlign.Center,
+                                modifier = Modifier.weight(1f)
+                            )
+                            IconButton(onClick = { showLiveQueueSheet = true }) {
+                                Icon(Icons.Rounded.QueueMusic, contentDescription = "Live Queue")
+                            }
+                        }
+
+                        Spacer(Modifier.height(10.dp))
                         AsyncImage(
                             model = currentSong.albumArtUri,
                             contentDescription = null,
                             contentScale = ContentScale.Crop,
-                            modifier = Modifier.size(290.dp).clip(RoundedCornerShape(24.dp)).background(MaterialTheme.colorScheme.primaryContainer)
+                            modifier = Modifier.size(270.dp).clip(RoundedCornerShape(24.dp)).background(MaterialTheme.colorScheme.primaryContainer)
                         )
-                        Spacer(Modifier.height(24.dp))
+                        Spacer(Modifier.height(18.dp))
                         Text(currentSong.title, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         Spacer(Modifier.height(4.dp))
                         Text(currentSong.artist, style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        Spacer(Modifier.height(20.dp))
+                        Spacer(Modifier.height(14.dp))
 
                         val curRepeat = activeSession?.repeatMode ?: 0
                         val curShuffle = activeSession?.isShuffle ?: false
@@ -594,7 +607,7 @@ fun OtoSessionApp() {
                             FilledIconButton(
                                 onClick = { if (isPlaying) controller?.pause() else controller?.play() },
                                 shape = CircleShape,
-                                modifier = Modifier.size(68.dp)
+                                modifier = Modifier.size(66.dp)
                             ) {
                                 Icon(if (isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow, contentDescription = null, modifier = Modifier.size(36.dp))
                             }
@@ -609,7 +622,6 @@ fun OtoSessionApp() {
                                 )
                             }
                         }
-                        Spacer(Modifier.height(12.dp))
                         Slider(
                             value = currentPosMs.toFloat(),
                             onValueChange = { controller?.seekTo(it.toLong()) },
@@ -621,58 +633,122 @@ fun OtoSessionApp() {
                             Text("-${formatDurationMs((durationMs - currentPosMs).coerceAtLeast(0L))}", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
 
-                        Spacer(Modifier.height(8.dp))
+                        Spacer(Modifier.height(6.dp))
                         Text(currentSong.formatInfo, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        Spacer(Modifier.height(16.dp))
+                        Spacer(Modifier.height(10.dp))
+
+                        val speed = activeSession?.playbackSpeed ?: 1.0f
+                        Surface(
+                            shape = RoundedCornerShape(18.dp),
+                            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp)
+                            ) {
+                                Icon(Icons.Rounded.Speed, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(20.dp))
+                                Spacer(Modifier.width(8.dp))
+                                Text(String.format("%.2fx", speed), style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold, modifier = Modifier.width(48.dp))
+                                Slider(
+                                    value = speed,
+                                    onValueChange = { newSpeed ->
+                                        controller?.playbackParameters = PlaybackParameters(newSpeed, newSpeed)
+                                        sessions = sessions.map { if (it.id == activeSessionId) it.copy(playbackSpeed = newSpeed) else it }
+                                    },
+                                    onValueChangeFinished = { SessionStore.saveSessions(context, sessions, activeSessionId) },
+                                    valueRange = 0.5f..2.0f,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                TextButton(onClick = {
+                                    controller?.playbackParameters = PlaybackParameters(1.0f, 1.0f)
+                                    sessions = sessions.map { if (it.id == activeSessionId) it.copy(playbackSpeed = 1.0f) else it }
+                                    SessionStore.saveSessions(context, sessions, activeSessionId)
+                                }) { Text("1.0x") }
+                            }
+                        }
+
+                        Spacer(Modifier.height(10.dp))
 
                         Row(
                             horizontalArrangement = Arrangement.SpaceEvenly,
-                            modifier = Modifier.fillMaxWidth().padding(bottom = 16.dp)
+                            modifier = Modifier.fillMaxWidth()
                         ) {
-                            IconButton(onClick = { showSpeedDialog = true }) {
-                                Icon(Icons.Rounded.Speed, contentDescription = "Playback Speed")
+                            FilledTonalButton(onClick = { showSleepDialog = true }, shape = CircleShape) {
+                                Icon(Icons.Rounded.Bedtime, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text(if (sleepTimerMinutesLeft > 0) "${sleepTimerMinutesLeft}m" else "Sleep")
                             }
-                            IconButton(onClick = { showSleepDialog = true }) {
-                                Icon(
-                                    Icons.Rounded.Bedtime,
-                                    contentDescription = "Sleep Timer",
-                                    tint = if (sleepTimerMinutesLeft > 0) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
-                                )
+                            FilledTonalButton(onClick = { showLiveQueueSheet = true }, shape = CircleShape) {
+                                Icon(Icons.Rounded.QueueMusic, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text("Queue (${liveQueueIds.size})")
                             }
-                            IconButton(onClick = { showNowPlayingSheet = false; selectedTab = 2 }) {
-                                Icon(Icons.Rounded.QueueMusic, contentDescription = "Open Queue")
+                            FilledTonalButton(onClick = { songsPendingPlaylistAdd = listOf(currentSong) }, shape = CircleShape) {
+                                Icon(Icons.Rounded.PlaylistAdd, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text("Playlist")
                             }
                         }
                     }
                 }
             }
-            if (showSpeedDialog) {
-                val speed = activeSession?.playbackSpeed ?: 1.0f
-                AlertDialog(
-                    onDismissRequest = { showSpeedDialog = false },
-                    title = { Text("Playback Speed: ${String.format("%.2fx", speed)}") },
-                    text = {
-                        Slider(
-                            value = speed,
-                            onValueChange = { newSpeed ->
-                                controller?.playbackParameters = PlaybackParameters(newSpeed, newSpeed)
-                                sessions = sessions.map { if (it.id == activeSessionId) it.copy(playbackSpeed = newSpeed) else it }
-                            },
-                            onValueChangeFinished = { SessionStore.saveSessions(context, sessions, activeSessionId) },
-                            valueRange = 0.5f..2.0f
-                        )
-                    },
-                    confirmButton = { TextButton(onClick = { showSpeedDialog = false }) { Text("Done") } },
-                    dismissButton = {
-                        TextButton(onClick = {
-                            controller?.playbackParameters = PlaybackParameters(1.0f, 1.0f)
-                            sessions = sessions.map { if (it.id == activeSessionId) it.copy(playbackSpeed = 1.0f) else it }
-                            SessionStore.saveSessions(context, sessions, activeSessionId)
-                        }) { Text("Reset 1.0x") }
+            if (showLiveQueueSheet) {
+                val queueSheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+                val activeQueueSongs = remember(liveQueueIds, songMap) { liveQueueIds.mapNotNull { songMap[it] } }
+                ModalBottomSheet(
+                    onDismissRequest = { showLiveQueueSheet = false },
+                    sheetState = queueSheetState
+                ) {
+                    Column(modifier = Modifier.fillMaxSize().padding(horizontal = 16.dp)) {
+                        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp)) {
+                            Text("Playing Queue (${activeQueueSongs.size})", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+                            IconButton(onClick = { showLiveQueueSheet = false }) { Icon(Icons.Rounded.Close, contentDescription = "Close Queue") }
+                        }
+                        LazyColumn(
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                            contentPadding = PaddingValues(bottom = 32.dp)
+                        ) {
+                            itemsIndexed(activeQueueSongs) { idx, song ->
+                                val isCurrent = song.id == currentSongId
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(14.dp))
+                                        .background(if (isCurrent) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainerLow)
+                                        .clickable { controller?.seekTo(idx, 0L) }
+                                        .padding(10.dp)
+                                ) {
+                                    if (isCurrent) {
+                                        Icon(Icons.Rounded.GraphicEq, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.width(28.dp))
+                                    } else {
+                                        Text("${idx + 1}", modifier = Modifier.width(28.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    }
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(song.title, fontWeight = if (isCurrent) FontWeight.Bold else FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                        Text("${song.artist} • ${formatDurationMs(song.durationMs)}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    }
+                                    IconButton(enabled = idx > 0, onClick = {
+                                        controller?.moveMediaItem(idx, idx - 1)
+                                        val mutable = liveQueueIds.toMutableList()
+                                        val moved = mutable.removeAt(idx)
+                                        mutable.add(idx - 1, moved)
+                                        liveQueueIds = mutable
+                                    }) { Icon(Icons.Rounded.KeyboardArrowUp, contentDescription = "Move Up") }
+                                    IconButton(enabled = idx < activeQueueSongs.lastIndex, onClick = {
+                                        controller?.moveMediaItem(idx, idx + 1)
+                                        val mutable = liveQueueIds.toMutableList()
+                                        val moved = mutable.removeAt(idx)
+                                        mutable.add(idx + 1, moved)
+                                        liveQueueIds = mutable
+                                    }) { Icon(Icons.Rounded.KeyboardArrowDown, contentDescription = "Move Down") }
+                                }
+                            }
+                        }
                     }
-                )
+                }
             }
-
             if (showSleepDialog) {
                 AlertDialog(
                     onDismissRequest = { showSleepDialog = false },
@@ -715,28 +791,34 @@ fun OtoSessionApp() {
                 )
             }
 
-            songToAddToSession?.let { song ->
+            if (songsPendingPlaylistAdd.isNotEmpty()) {
                 val customPlaylists = sessions.filter { !it.isLibrary }
                 AlertDialog(
-                    onDismissRequest = { songToAddToSession = null },
-                    title = { Text("Add \"${song.title}\" to...") },
+                    onDismissRequest = { songsPendingPlaylistAdd = emptyList() },
+                    title = {
+                        Text(
+                            if (songsPendingPlaylistAdd.size == 1) "Add \"${songsPendingPlaylistAdd.first().title}\" to..."
+                            else "Add ${songsPendingPlaylistAdd.size} songs to..."
+                        )
+                    },
                     text = {
                         Column {
                             customPlaylists.forEach { target ->
                                 TextButton(
                                     onClick = {
-                                        if (!target.songIds.contains(song.id)) {
-                                            sessions = sessions.map { if (it.id == target.id) it.copy(songIds = it.songIds + song.id) else it }
-                                            SessionStore.saveSessions(context, sessions, activeSessionId)
-                                        }
-                                        songToAddToSession = null
+                                        val incomingIds = songsPendingPlaylistAdd.map { it.id }
+                                        val mergedIds = (target.songIds + incomingIds).distinct()
+                                        sessions = sessions.map { if (it.id == target.id) it.copy(songIds = mergedIds) else it }
+                                        SessionStore.saveSessions(context, sessions, activeSessionId)
+                                        songsPendingPlaylistAdd = emptyList()
+                                        selectedSongIds = emptySet()
                                     },
                                     modifier = Modifier.fillMaxWidth()
-                                ) { Text(target.name, modifier = Modifier.fillMaxWidth()) }
+                                ) { Text("${target.name} (${target.songIds.size})", modifier = Modifier.fillMaxWidth()) }
                             }
                         }
                     },
-                    confirmButton = { TextButton(onClick = { songToAddToSession = null }) { Text("Close") } }
+                    confirmButton = { TextButton(onClick = { songsPendingPlaylistAdd = emptyList() }) { Text("Close") } }
                 )
             }
         }
