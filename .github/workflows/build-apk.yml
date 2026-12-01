@@ -21,20 +21,22 @@ jobs:
         with:
           gradle-version: '8.7'
 
+            # --- REPLACE FROM Restore or Generate Persistent Signing Keystore TO THE END WITH THIS ---
       - name: Restore or Generate Persistent Signing Keystore
         id: keystore
         uses: actions/cache@v4
         with:
-          path: release.keystore
-          key: oto-signing-key-v1
+          path: ~/.android/debug.keystore
+          key: oto-debug-keystore-v1
 
-      - name: Create Keystore if Missing
+      - name: Create Persistent Keystore if Missing
         if: steps.keystore.outputs.cache-hit != 'true'
         run: |
-          keytool -genkeypair -v -keystore release.keystore -alias otosession \
+          mkdir -p ~/.android
+          keytool -genkeypair -v -keystore ~/.android/debug.keystore -alias androiddebugkey \
             -keyalg RSA -keysize 2048 -validity 10000 \
-            -storepass otosession123 -keypass otosession123 \
-            -dname "CN=OtoSession, OU=App, O=JMidget, L=Atlanta, S=GA, C=US"
+            -storepass android -keypass android \
+            -dname "CN=Android Debug,O=Android,C=US"
 
       - name: Stamp Build Number into app/build.gradle.kts
         run: |
@@ -43,14 +45,9 @@ jobs:
 
       - name: Generate AndroidManifest.xml and Auto XML
         run: python3 generate_manifest.py
-          
+
       - name: Build Signed APK
-        run: |
-          gradle assembleRelease \
-            -Pandroid.injected.signing.store.file=$PWD/release.keystore \
-            -Pandroid.injected.signing.store.password=otosession123 \
-            -Pandroid.injected.signing.key.alias=otosession \
-            -Pandroid.injected.signing.key.password=otosession123
+        run: gradle assembleDebug
 
       - name: Publish Signed APK to GitHub Releases
         uses: softprops/action-gh-release@v2
@@ -58,4 +55,4 @@ jobs:
           tag_name: latest
           name: "Latest Build (1.${{ github.run_number }})"
           body: "Build ${{ github.run_number }}"
-          files: app/build/outputs/apk/release/app-release.apk
+          files: app/build/outputs/apk/debug/app-debug.apk
