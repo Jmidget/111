@@ -254,7 +254,8 @@ fun OtoSessionApp() {
             if (s.id == activeSessionId && mc != null) {
                 s.copy(
                     currentIndex = mc.currentMediaItemIndex.coerceAtLeast(0),
-                    positionMs = mc.currentPosition.coerceAtLeast(0L)
+                    positionMs = mc.currentPosition.coerceAtLeast(0L),
+                    queueOrderIds = if (liveQueueIds.isNotEmpty()) liveQueueIds else s.queueOrderIds
                 )
             } else s
         }
@@ -262,7 +263,17 @@ fun OtoSessionApp() {
         activeSessionId = target.id
         SessionStore.saveSessions(context, updated, target.id)
 
-        val targetSongs = target.songIds.mapNotNull { songMap[it] }
+        // Use saved shuffled queue order if available, otherwise fall back to normal songIds
+        val activeOrderIds = if (target.isShuffle && target.queueOrderIds.isNotEmpty()) {
+            val validSet = target.songIds.toSet()
+            val preserved = target.queueOrderIds.filter { validSet.contains(it) }
+            val missing = target.songIds.filterNot { preserved.toSet().contains(it) }
+            preserved + missing
+        } else {
+            target.songIds
+        }
+
+        val targetSongs = activeOrderIds.mapNotNull { songMap[it] }
         if (targetSongs.isNotEmpty()) {
             playQueueInSession(target, targetSongs, target.currentIndex, target.positionMs, autoPlay = isPlaying)
         } else {
@@ -291,8 +302,6 @@ fun OtoSessionApp() {
         val cur = activeSession ?: return
         val mc = controller ?: return
         val nextShuffle = !cur.isShuffle
-        sessions = sessions.map { if (it.id == cur.id) it.copy(isShuffle = nextShuffle) else it }
-        SessionStore.saveSessions(context, sessions, activeSessionId)
 
         if (liveQueueIds.size > 1 && mc.mediaItemCount > 1) {
             val curIdx = mc.currentMediaItemIndex.coerceIn(0, liveQueueIds.lastIndex)
@@ -313,8 +322,19 @@ fun OtoSessionApp() {
             }
             val upcomingItems = reorderedUpcoming.mapNotNull { songMap[it] }.map { buildMediaItemForSong(it) }
             mc.addMediaItems(upcomingItems)
-            liveQueueIds = listOf(activeId) + reorderedUpcoming
+            val newOrder = listOf(activeId) + reorderedUpcoming
+            liveQueueIds = newOrder
+            sessions = sessions.map {
+                if (it.id == cur.id) it.copy(
+                    isShuffle = nextShuffle,
+                    currentIndex = 0,
+                    queueOrderIds = if (nextShuffle) newOrder else emptyList()
+                ) else it
+            }
+        } else {
+            sessions = sessions.map { if (it.id == cur.id) it.copy(isShuffle = nextShuffle) else it }
         }
+        SessionStore.saveSessions(context, sessions, activeSessionId)
     }
 
     fun addSongsToLiveQueue(songsToAdd: List<Song>) {
@@ -887,55 +907,102 @@ fun OtoSessionApp() {
             if (showLiveQueueSheet) {
                 val queueSheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
                 val activeQueueSongs = remember(liveQueueIds, songMap) { liveQueueIds.mapNotNull { songMap[it] } }
+                val queueListState = androidx.compose.foundation.lazy.rememberLazyListState()
+                val queueScope = rememberCoroutineScope()
+                val currentPlayingIdx = remember(activeQueueSongs, currentSongId) {
+                    activeQueueSongs.indexOfFirst { it.id == currentSongId }
+                }
+
+                // Detect when currently playing song scrolls out of view
+                val showJumpPill by remember {
+                    derivedStateOf {
+                        if (currentPlayingIdx < 0 || activeQueueSongs.isEmpty()) false
+                        else {
+                            val visibleIndices = queueListState.layoutInfo.visibleItemsInfo.map { it.index }
+                            visibleIndices.isNotEmpty() && !visibleIndices.contains(currentPlayingIdx)
+                        }
+                    }
+                }
+
                 ModalBottomSheet(
                     onDismissRequest = { showLiveQueueSheet = false },
                     sheetState = queueSheetState
                 ) {
-                    Column(modifier = Modifier.fillMaxSize().padding(horizontal = 16.dp)) {
-                        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp)) {
-                            Text("Playing Queue (${activeQueueSongs.size})", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
-                            IconButton(onClick = { showLiveQueueSheet = false }) { Icon(Icons.Rounded.Close, contentDescription = "Close Queue") }
-                        }
-                        LazyColumn(
-                            verticalArrangement = Arrangement.spacedBy(8.dp),
-                            contentPadding = PaddingValues(bottom = 32.dp)
-                        ) {
-                            itemsIndexed(activeQueueSongs) { idx, song ->
-                                val isCurrent = song.id == currentSongId
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .clip(RoundedCornerShape(14.dp))
-                                        .background(if (isCurrent) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainerLow)
-                                        .clickable { controller?.seekTo(idx, 0L) }
-                                        .padding(10.dp)
-                                ) {
-                                    if (isCurrent) {
-                                        Icon(Icons.Rounded.GraphicEq, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.width(28.dp))
-                                    } else {
-                                        Text("${idx + 1}", modifier = Modifier.width(28.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Box(modifier = Modifier.fillMaxSize().padding(horizontal = 16.dp)) {
+                        Column(modifier = Modifier.fillMaxSize()) {
+                            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp)) {
+                                Text("Playing Queue (${activeQueueSongs.size})", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+                                IconButton(onClick = { showLiveQueueSheet = false }) { Icon(Icons.Rounded.Close, contentDescription = "Close Queue") }
+                            }
+                            LazyColumn(
+                                state = queueListState,
+                                verticalArrangement = Arrangement.spacedBy(8.dp),
+                                contentPadding = PaddingValues(bottom = 84.dp)
+                            ) {
+                                itemsIndexed(activeQueueSongs) { idx, song ->
+                                    val isCurrent = song.id == currentSongId
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clip(RoundedCornerShape(14.dp))
+                                            .background(if (isCurrent) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainerLow)
+                                            .clickable { controller?.seekTo(idx, 0L) }
+                                            .padding(10.dp)
+                                    ) {
+                                        if (isCurrent) {
+                                            Icon(Icons.Rounded.GraphicEq, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.width(28.dp))
+                                        } else {
+                                            Text("${idx + 1}", modifier = Modifier.width(28.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                        }
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(song.title, fontWeight = if (isCurrent) FontWeight.Bold else FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                            Text("${song.artist} • ${formatDurationMs(song.durationMs)}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                        }
+                                        IconButton(enabled = idx > 0, onClick = {
+                                            controller?.moveMediaItem(idx, idx - 1)
+                                            val mutable = liveQueueIds.toMutableList()
+                                            val moved = mutable.removeAt(idx)
+                                            mutable.add(idx - 1, moved)
+                                            liveQueueIds = mutable
+                                        }) { Icon(Icons.Rounded.KeyboardArrowUp, contentDescription = "Move Up") }
+                                        IconButton(enabled = idx < activeQueueSongs.lastIndex, onClick = {
+                                            controller?.moveMediaItem(idx, idx + 1)
+                                            val mutable = liveQueueIds.toMutableList()
+                                            val moved = mutable.removeAt(idx)
+                                            mutable.add(idx + 1, moved)
+                                            liveQueueIds = mutable
+                                        }) { Icon(Icons.Rounded.KeyboardArrowDown, contentDescription = "Move Down") }
                                     }
-                                    Column(modifier = Modifier.weight(1f)) {
-                                        Text(song.title, fontWeight = if (isCurrent) FontWeight.Bold else FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                        Text("${song.artist} • ${formatDurationMs(song.durationMs)}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                    }
-                                    IconButton(enabled = idx > 0, onClick = {
-                                        controller?.moveMediaItem(idx, idx - 1)
-                                        val mutable = liveQueueIds.toMutableList()
-                                        val moved = mutable.removeAt(idx)
-                                        mutable.add(idx - 1, moved)
-                                        liveQueueIds = mutable
-                                    }) { Icon(Icons.Rounded.KeyboardArrowUp, contentDescription = "Move Up") }
-                                    IconButton(enabled = idx < activeQueueSongs.lastIndex, onClick = {
-                                        controller?.moveMediaItem(idx, idx + 1)
-                                        val mutable = liveQueueIds.toMutableList()
-                                        val moved = mutable.removeAt(idx)
-                                        mutable.add(idx + 1, moved)
-                                        liveQueueIds = mutable
-                                    }) { Icon(Icons.Rounded.KeyboardArrowDown, contentDescription = "Move Down") }
                                 }
                             }
+                        }
+
+                        // Floating Pop-Up Pill to Jump Back to Currently Playing Song
+                        androidx.compose.animation.AnimatedVisibility(
+                            visible = showJumpPill,
+                            modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 24.dp)
+                        ) {
+                            ExtendedFloatingActionButton(
+                                onClick = {
+                                    if (currentPlayingIdx >= 0) {
+                                        queueScope.launch {
+                                            queueListState.animateScrollToItem(currentPlayingIdx)
+                                        }
+                                    }
+                                },
+                                shape = CircleShape,
+                                containerColor = MaterialTheme.colorScheme.primary,
+                                contentColor = MaterialTheme.colorScheme.onPrimary,
+                                icon = {
+                                    val isAbove = queueListState.firstVisibleItemIndex > currentPlayingIdx
+                                    Icon(
+                                        imageVector = if (isAbove) Icons.Rounded.ArrowUpward else Icons.Rounded.ArrowDownward,
+                                        contentDescription = null
+                                    )
+                                },
+                                text = { Text("Jump to Current Song", fontWeight = FontWeight.Bold) }
+                            )
                         }
                     }
                 }
