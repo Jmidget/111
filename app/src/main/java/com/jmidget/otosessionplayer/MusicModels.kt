@@ -252,7 +252,7 @@ object SessionStore {
                     )
                 )
             }
-        } catch (e: Exception) {}
+        } catch (_: Exception) {}
 
         if (parsed.none { it.isLibrary }) {
             parsed.add(0, PlaylistSession(id = "pl-all", name = "All Songs", isLibrary = true, songIds = allSongIds))
