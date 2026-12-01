@@ -34,6 +34,7 @@ data class PlaylistSession(
     val playbackSpeed: Float = 1.0f,
     val isShuffle: Boolean = false,
     val repeatMode: Int = 0
+    val queueOrderIds: List<Long> = emptyList()
 )
 
 object MusicRepository {
@@ -201,6 +202,9 @@ object SessionStore {
                 val idsArr = JSONArray()
                 s.songIds.forEach { idsArr.put(it) }
                 put("songIds", idsArr)
+                val qArr = JSONArray()
+                s.queueOrderIds.forEach { qArr.put(it) }
+                put("queueOrderIds", qArr)
             }
             arr.put(obj)
         }
@@ -237,6 +241,8 @@ object SessionStore {
                     val jIds = obj.optJSONArray("songIds") ?: JSONArray()
                     List(jIds.length()) { idx -> jIds.getLong(idx) }
                 }
+                val qJson = obj.optJSONArray("queueOrderIds") ?: JSONArray()
+                val savedQueueIds = List(qJson.length()) { idx -> qJson.getLong(idx) }
                 parsed.add(
                     PlaylistSession(
                         id = obj.getString("id"),
@@ -247,7 +253,8 @@ object SessionStore {
                         positionMs = obj.optLong("positionMs", 0L),
                         playbackSpeed = obj.optDouble("playbackSpeed", 1.0).toFloat(),
                         isShuffle = obj.optBoolean("isShuffle", false),
-                        repeatMode = obj.optInt("repeatMode", 0)
+                        repeatMode = obj.optInt("repeatMode", 0),
+                        queueOrderIds = savedQueueIds
                     )
                 )
             }
