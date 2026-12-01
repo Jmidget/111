@@ -225,12 +225,59 @@ fun OtoSessionApp() {
         }
     }
 
+    fun buildMediaItemForSong(s: Song): MediaItem =
+        MediaItem.Builder()
+            .setMediaId(s.id.toString())
+            .setUri(s.contentUri)
+            .setMediaMetadata(
+                MediaMetadata.Builder()
+                    .setTitle(s.title)
+                    .setArtist(s.artist)
+                    .setAlbumTitle(s.album)
+                    .setArtworkUri(s.albumArtUri)
+                    .build()
+            )
+            .build()
+
     fun toggleShuffle() {
         val cur = activeSession ?: return
+        val mc = controller ?: return
         val nextShuffle = !cur.isShuffle
-        controller?.shuffleModeEnabled = nextShuffle
         sessions = sessions.map { if (it.id == cur.id) it.copy(isShuffle = nextShuffle) else it }
         SessionStore.saveSessions(context, sessions, activeSessionId)
+
+        if (liveQueueIds.size > 1) {
+            val activeId = currentSongId ?: liveQueueIds.first()
+            val remaining = liveQueueIds.filter { it != activeId }
+            val newOrderIds = if (nextShuffle) {
+                listOf(activeId) + remaining.shuffled()
+            } else {
+                // Restore original session order with current song placed at its natural spot
+                val baseIds = cur.songIds.filter { liveQueueIds.contains(it) }
+                if (baseIds.isNotEmpty()) baseIds else liveQueueIds
+            }
+            liveQueueIds = newOrderIds
+            val newStartIdx = newOrderIds.indexOf(activeId).coerceAtLeast(0)
+            val resumePos = mc.currentPosition.coerceAtLeast(0L)
+            val wasPlaying = mc.isPlaying
+            val items = newOrderIds.mapNotNull { songMap[it] }.map { buildMediaItemForSong(it) }
+            mc.shuffleModeEnabled = false
+            mc.setMediaItems(items, newStartIdx, resumePos)
+            mc.prepare()
+            if (wasPlaying) mc.play()
+        }
+    }
+
+    fun addSongsToLiveQueue(songsToAdd: List<Song>) {
+        if (songsToAdd.isEmpty()) return
+        val mc = controller
+        val addedIds = songsToAdd.map { it.id }
+        if (liveQueueIds.isEmpty() || mc == null) {
+            activeSession?.let { playQueueInSession(it, songsToAdd, 0) }
+            return
+        }
+        liveQueueIds = liveQueueIds + addedIds
+        songsToAdd.forEach { s -> mc.addMediaItem(buildMediaItemForSong(s)) }
     }
 
     fun cycleRepeat() {
@@ -285,6 +332,13 @@ fun OtoSessionApp() {
                                     TextButton(onClick = {
                                         selectedSongIds = visibleLibrarySongs.map { it.id }.toSet()
                                     }) { Text("All") }
+                                    
+                                    TextButton(onClick = {
+                                        val chosen = selectedSongIds.mapNotNull { songMap[it] }
+                                        addSongsToLiveQueue(chosen)
+                                        selectedSongIds = emptySet()
+                                    }) { Text("+Queue") }
+                                    
                                     FilledTonalButton(
                                         onClick = {
                                             songsPendingPlaylistAdd = selectedSongIds.mapNotNull { songMap[it] }
@@ -399,6 +453,32 @@ fun OtoSessionApp() {
                                 icon = { Icon(Icons.Rounded.Folder, contentDescription = null) },
                                 label = { Text("Folders") }
                             )
+                            NavigationBar(containerColor = MaterialTheme.colorScheme.surfaceContainer) {
+                            NavigationBarItem(
+                                selected = selectedTab == 0,
+                                onClick = { selectedTab = 0 },
+                                icon = { Icon(Icons.Rounded.MusicNote, contentDescription = null) },
+                                label = { Text("Songs") }
+                            )
+                            NavigationBarItem(
+                                selected = selectedTab == 1,
+                                onClick = { selectedTab = 1 },
+                                icon = { Icon(Icons.Rounded.Folder, contentDescription = null) },
+                                label = { Text("Folders") }
+                            )
+                            NavigationBarItem(
+                                selected = selectedTab == 2,
+                                onClick = { selectedTab = 2 },
+                                icon = { Icon(Icons.Rounded.QueueMusic, contentDescription = null) },
+                                label = { Text("Playlists") }
+                            )
+                            NavigationBarItem(
+                                selected = selectedTab == 3,
+                                onClick = { selectedTab = 3 },
+                                icon = { Icon(Icons.Rounded.Tune, contentDescription = null) },
+                                label = { Text("Settings") }
+                            )
+                        }
                             NavigationBarItem(
                                 selected = selectedTab == 2,
                                 onClick = { selectedTab = 2 },
@@ -474,12 +554,26 @@ fun OtoSessionApp() {
                             onPlayFolderSongs = { folderSongs, idx ->
                                 activeSession?.let {
                                     playQueueInSession(it, folderSongs, idx)
-                                    showNowPlayingSheet = true
                                 }
                             },
                             onAddToSessionClick = { song -> songsPendingPlaylistAdd = listOf(song) }
                         )
-                        2 -> {
+                        2 -> PlaylistsCollageGrid(
+                            sessions = sessions,
+                            songMap = songMap,
+                            activeSessionId = activeSessionId,
+                            onSelectSession = { session ->
+                                switchPlaylistSession(session)
+                                selectedTab = 0
+                            },
+                            onPlaySession = { session ->
+                                switchPlaylistSession(session)
+                                val songs = session.songIds.mapNotNull { songMap[it] }
+                                if (songs.isNotEmpty()) playQueueInSession(session, songs, 0, 0L, autoPlay = true)
+                            },
+                            onCreateNewPlaylist = { showNewSessionDialog = true }
+                        )
+                        3 -> {
                             val allDetectedFolders = remember(rawAllSongs) {
                                 rawAllSongs.groupBy { it.folderPath }
                                     .map { (path, list) -> Triple(path, list.firstOrNull()?.folderName ?: "Folder", list.size) }
@@ -837,6 +931,20 @@ fun OtoSessionApp() {
                     },
                     text = {
                         Column {
+                            TextButton(
+                                onClick = {
+                                    addSongsToLiveQueue(songsPendingPlaylistAdd)
+                                    songsPendingPlaylistAdd = emptyList()
+                                    selectedSongIds = emptySet()
+                                },
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Icon(Icons.Rounded.QueuePlayNext, contentDescription = null, modifier = Modifier.size(20.dp))
+                                Spacer(Modifier.width(8.dp))
+                                Text("Add to Live Queue", fontWeight = FontWeight.Bold, modifier = Modifier.fillMaxWidth())
+                            }
+                            HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
+                            
                             customPlaylists.forEach { target ->
                                 TextButton(
                                     onClick = {
