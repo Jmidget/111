@@ -5,14 +5,14 @@ import android.content.Intent
 import androidx.core.content.FileProvider
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
-import org.json.JSONObject
 import java.io.File
 import java.net.HttpURLConnection
 import java.net.URL
 
 object OtaUpdater {
-    // Update this if you rename your GitHub username or repo
-    private const val GITHUB_API_LATEST = "https://github.com"
+    // Replace "jmidget" below with your exact GitHub username if different
+    private const val GITHUB_USER = "jmidget"
+    private const val REPO_NAME = "111"
 
     suspend fun checkAndInstallUpdate(
         context: Context,
@@ -20,40 +20,25 @@ object OtaUpdater {
     ) {
         withContext(Dispatchers.IO) {
             try {
-                onStatus("Checking GitHub for updates...")
-                val conn = URL(GITHUB_API_LATEST).openConnection() as HttpURLConnection
-                conn.setRequestProperty("Accept", "application/vnd.github+json")
-                conn.connectTimeout = 10000
-                conn.readTimeout = 10000
+                onStatus("Connecting to GitHub Releases...")
+                val directApkUrl = "https://github.com"
 
-                if (conn.responseCode != 200) {
-                    onStatus("No published release found yet (HTTP ${conn.responseCode})")
+                val conn = (URL(directApkUrl).openConnection() as HttpURLConnection).apply {
+                    instanceFollowRedirects = true
+                    setRequestProperty("User-Agent", "OtoSessionPlayer-Android")
+                    connectTimeout = 15000
+                    readTimeout = 30000
+                }
+
+                val code = conn.responseCode
+                if (code != 200) {
+                    onStatus("Release not found (HTTP $code) — verify GitHub username & public repo")
                     return@withContext
                 }
 
-                val json = JSONObject(conn.inputStream.bufferedReader().readText())
-                val releaseName = json.optString("name", "Latest Build")
-                val assets = json.optJSONArray("assets")
-                var apkUrl: String? = null
-
-                if (assets != null) {
-                    for (i in 0 until assets.length()) {
-                        val asset = assets.getJSONObject(i)
-                        if (asset.optString("name").endsWith(".apk")) {
-                            apkUrl = asset.optString("browser_download_url")
-                            break
-                        }
-                    }
-                }
-
-                if (apkUrl.isNullOrBlank()) {
-                    onStatus("No APK asset attached to release")
-                    return@withContext
-                }
-
-                onStatus("Downloading $releaseName...")
+                onStatus("Downloading latest APK...")
                 val apkFile = File(context.cacheDir, "update.apk")
-                URL(apkUrl).openStream().use { input ->
+                conn.inputStream.use { input ->
                     apkFile.outputStream().use { output -> input.copyTo(output) }
                 }
 
@@ -71,7 +56,7 @@ object OtaUpdater {
                 context.startActivity(installIntent)
                 onStatus("Update ready — tap Install on prompt")
             } catch (e: Exception) {
-                onStatus("Update check failed: ${e.message}")
+                onStatus("Update failed: ${e.message}")
             }
         }
     }
