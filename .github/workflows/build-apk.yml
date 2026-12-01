@@ -21,24 +21,16 @@ jobs:
         with:
           gradle-version: '8.7'
 
-      - name: Restore or Generate Persistent Signing Keystore
-        id: keystore
-        uses: actions/cache@v4
-        with:
-          path: ~/.android/debug.keystore
-          key: oto-debug-keystore-v1
-
-      - name: Create Persistent Keystore if Missing
-        if: steps.keystore.outputs.cache-hit != 'true'
+      - name: Restore Permanent Signing Keystore from Secret
         run: |
           mkdir -p ~/.android
-          keytool -genkeypair -v -keystore ~/.android/debug.keystore -alias androiddebugkey \
-            -keyalg RSA -keysize 2048 -validity 10000 \
-            -storepass android -keypass android \
-            -dname "CN=Android Debug,O=Android,C=US"
-
-      - name: Print Keystore Base64 (Copy this once into GitHub Secrets)
-        run: base64 -w 0 ~/.android/debug.keystore && echo ""
+          if [ -n "${{ secrets.KEYSTORE_B64 }}" ]; then
+            echo "${{ secrets.KEYSTORE_B64 }}" | tr -d '\n\r ' | base64 -d > ~/.android/debug.keystore
+            echo "Loaded permanent keystore ($(wc -c < ~/.android/debug.keystore) bytes)"
+          else
+            echo "ERROR: KEYSTORE_B64 secret is empty!"
+            exit 1
+          fi
 
       - name: Stamp Build Number into app/build.gradle.kts
         run: |
