@@ -57,6 +57,7 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         Coil.setImageLoader(buildOtoImageLoader(this))
+        OtaUpdater.cleanupOldApks(this)
         setContent {
             OtoSessionApp()
         }
@@ -434,6 +435,8 @@ fun OtoSessionApp() {
                 mutableStateOf("Installed: v$ver")
             }
 
+            var otaProgress by remember { mutableStateOf(OtaProgressState()) }
+            
             ModalNavigationDrawer(
                 drawerState = drawerState,
                 drawerContent = {
@@ -466,11 +469,14 @@ fun OtoSessionApp() {
                                         }
                                         FilledTonalButton(onClick = {
                                             drawerScope.launch {
-                                                OtaUpdater.checkAndInstallUpdate(context) { msg -> updateStatus = msg }
+                                                drawerState.close()
+                                                OtaUpdater.checkAndInstallUpdate(
+                                                    context = context,
+                                                    onProgress = { state -> otaProgress = state },
+                                                    onStatusText = { msg -> updateStatus = msg }
+                                                )
                                             }
                                         }) { Text("Check") }
-                                    }
-                                }
                                 Spacer(Modifier.height(12.dp))
                                 Text("Appearance & Theme", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
                                 Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp)) {
@@ -1275,6 +1281,38 @@ fun OtoSessionApp() {
                 )
             }
 
+            if (otaProgress.isVisible) {
+                AlertDialog(
+                    onDismissRequest = {
+                        if (otaProgress.isDoneOrError) otaProgress = OtaProgressState(isVisible = false)
+                    },
+                    title = { Text(otaProgress.title, fontWeight = FontWeight.Bold) },
+                    text = {
+                        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                            Text(otaProgress.message, style = MaterialTheme.typography.bodyMedium)
+                            val prog = otaProgress.progress
+                            if (prog != null) {
+                                LinearProgressIndicator(
+                                    progress = { prog },
+                                    modifier = Modifier.fillMaxWidth().height(6.dp).clip(CircleShape)
+                                )
+                            } else {
+                                LinearProgressIndicator(
+                                    modifier = Modifier.fillMaxWidth().height(6.dp).clip(CircleShape)
+                                )
+                            }
+                        }
+                    },
+                    confirmButton = {
+                        if (otaProgress.isDoneOrError) {
+                            TextButton(onClick = { otaProgress = OtaProgressState(isVisible = false) }) {
+                                Text("Close")
+                            }
+                        }
+                    }
+                )
+            }
+            
             if (showLyricsSheet && currentSong != null) {
                 val lyricsSheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
                 ModalBottomSheet(
