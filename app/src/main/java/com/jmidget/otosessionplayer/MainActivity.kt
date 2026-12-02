@@ -476,7 +476,11 @@ fun OtoSessionApp() {
                                                     onStatusText = { msg -> updateStatus = msg }
                                                 )
                                             }
-                                        }) { Text("Check") }
+                                        }) {
+                                            Text("Check")
+                                        }
+                                    }
+                                }
                                 Spacer(Modifier.height(12.dp))
                                 Text("Appearance & Theme", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
                                 Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp)) {
