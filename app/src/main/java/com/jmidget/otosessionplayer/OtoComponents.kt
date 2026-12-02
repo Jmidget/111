@@ -293,34 +293,29 @@ fun CollapsingDiagonalPlaylistHeader(
     onDeletePlaylist: (() -> Unit)?
 ) {
     val totalMs = remember(songs) { songs.sumOf { it.durationMs } }
-    val uniquePool = remember(songs) {
+    // Take 12 distinct tracks (4 columns x 3 rows) and tile them twice (8 columns) for a seamless infinite loop
+    val baseTiles = remember(playlistName, songs.size) {
         if (songs.isEmpty()) emptyList()
         else {
             val distinctCovers = songs.distinctBy { "${it.albumId}_${it.title}" }
-            if (distinctCovers.size >= 4) distinctCovers else songs
+            val source = if (distinctCovers.size >= 4) distinctCovers else songs
+            List(12) { idx -> source[idx % source.size] }
         }
     }
 
-    // Cycle through all songs in the playlist via a fast 24-tile sliding window (9 columns x 3 rows)
-    var cycleOffset by remember(playlistName, uniquePool.size) { mutableIntStateOf(0) }
-    LaunchedEffect(uniquePool.size) {
-        if (uniquePool.size > 18) {
-            while (true) {
-                delay(3500)
-                cycleOffset = (cycleOffset + 3) % uniquePool.size
-            }
-        }
-    }
-
-    val infiniteTransition = androidx.compose.animation.core.rememberInfiniteTransition(label = "collageDrift")
-    val driftProgress by infiniteTransition.animateFloat(
+    // One-direction continuous scroll: shifts exactly 4 columns (4 * 116dp = 464dp) then wraps seamlessly
+    val infiniteTransition = androidx.compose.animation.core.rememberInfiniteTransition(label = "mosaicLoop")
+    val loopFraction by infiniteTransition.animateFloat(
         initialValue = 0f,
         targetValue = 1f,
         animationSpec = androidx.compose.animation.core.infiniteRepeatable(
-            animation = androidx.compose.animation.core.tween(durationMillis = 9000, easing = androidx.compose.animation.core.LinearEasing),
-            repeatMode = androidx.compose.animation.core.RepeatMode.Reverse
+            animation = androidx.compose.animation.core.tween(
+                durationMillis = 16000,
+                easing = androidx.compose.animation.core.LinearEasing
+            ),
+            repeatMode = androidx.compose.animation.core.RepeatMode.Restart
         ),
-        label = "driftX"
+        label = "loopFraction"
     )
 
     val scrollOffsetPx by remember {
@@ -330,6 +325,8 @@ fun CollapsingDiagonalPlaylistHeader(
         }
     }
     val collapseAlpha = (1f - (scrollOffsetPx / 420f)).coerceIn(0.25f, 1f)
+    val density = androidx.compose.ui.platform.LocalDensity.current
+    val periodPx = with(density) { 464.dp.toPx() } // 4 columns * (106dp tile + 10dp gap)
 
     Column(modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp)) {
         Box(
@@ -340,16 +337,15 @@ fun CollapsingDiagonalPlaylistHeader(
                 .clip(RoundedCornerShape(24.dp))
                 .background(MaterialTheme.colorScheme.surfaceContainerHigh)
         ) {
-            if (uniquePool.isNotEmpty()) {
-                val columnsCount = 8
-                val rowsCount = 3
-                val totalShiftX = 48f + (driftProgress * 220f) + (scrollOffsetPx * 0.30f)
-                val totalShiftY = 68f + (scrollOffsetPx * 0.14f)
+            if (baseTiles.isNotEmpty()) {
+                val baseShiftX = with(density) { 44.dp.toPx() }
+                val totalShiftX = baseShiftX + (loopFraction * periodPx) + (scrollOffsetPx * 0.25f)
+                val totalShiftY = with(density) { 68.dp.toPx() } + (scrollOffsetPx * 0.14f)
 
                 Row(
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                     modifier = Modifier
-                        .requiredWidth(1000.dp)
+                        .requiredWidth(1050.dp)
                         .requiredHeight(360.dp)
                         .rotate(-16f)
                         .offset {
@@ -359,11 +355,12 @@ fun CollapsingDiagonalPlaylistHeader(
                             )
                         }
                 ) {
-                    for (col in 0 until columnsCount) {
+                    // 8 columns where columns 0..3 repeat identically in columns 4..7 for zero-seam looping
+                    for (col in 0 until 8) {
+                        val patternCol = col % 4
                         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                            for (row in 0 until rowsCount) {
-                                val songIdx = (cycleOffset + col * rowsCount + row) % uniquePool.size
-                                val s = uniquePool[songIdx]
+                            for (row in 0 until 3) {
+                                val s = baseTiles[patternCol * 3 + row]
                                 AsyncImage(
                                     model = TrackArtRequest(s.contentUri, s.albumArtUri),
                                     contentDescription = null,
