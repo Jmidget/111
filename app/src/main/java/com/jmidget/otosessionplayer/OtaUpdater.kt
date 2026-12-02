@@ -77,8 +77,8 @@ object OtaUpdater {
             )
         )
         val proto = "https" + ":" + "//"
-        val releaseTagUrl = "${proto}://github.com"
-        val directApkUrl = "${proto}://github.com"
+        val releaseTagUrl = "${proto}github.com/Jmidget/111/releases/tag/latest"
+        val directApkUrl = "${proto}github.com/Jmidget/111/releases/download/latest/app-debug.apk"
 
         val downloadResult = withContext(Dispatchers.IO) {
             try {
