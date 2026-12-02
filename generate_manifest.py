@@ -5,13 +5,20 @@ os.makedirs("app/src/main/res/xml", exist_ok=True)
 with open("app/src/main/res/xml/automotive_app_desc.xml", "w") as f:
     f.write('<?xml version="1.0" encoding="utf-8"?>\n<automotiveApp>\n    <uses name="media" />\n</automotiveApp>\n')
 
-with open("app/src/main/res/xml/file_paths.xml", "w") as f:
-    f.write('<?xml version="1.0" encoding="utf-8"?>\n<paths>\n    <cache-path name="updates" path="." />\n</paths>\n')
-
 sep = chr(58) + chr(47) + chr(47)
 host = "schemas" + "." + "android" + "." + "com"
 ns_a = "http" + sep + host + "/apk/res/android"
 ns_t = "http" + sep + host + "/tools"
+
+with open("app/src/main/res/xml/file_paths.xml", "w") as f:
+    f.write(f"""<?xml version="1.0" encoding="utf-8"?>
+<paths xmlns:android="{ns_a}">
+    <cache-path name="internal_cache" path="." />
+    <files-path name="internal_files" path="." />
+    <external-cache-path name="external_cache" path="." />
+    <external-files-path name="external_files" path="." />
+</paths>
+""")
 
 manifest = f'''<?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="{ns_a}" xmlns:tools="{ns_t}">
