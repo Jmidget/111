@@ -198,27 +198,40 @@ object OtaUpdater {
             }
         }
         downloadResult.onSuccess { apkFile ->
-            onProgress(
-                OtaProgressState(
-                    isVisible = true,
-                    title = "Installing Update",
-                    message = "Opening Android installer...",
-                    progress = 1f,
-                    isDoneOrError = true
+            try {
+                onProgress(
+                    OtaProgressState(
+                        isVisible = true,
+                        title = "Installing Update",
+                        message = "Opening Android installer...",
+                        progress = 1f,
+                        isDoneOrError = true
+                    )
                 )
-            )
-            onStatusText("Installing update...")
-            val contentUri = FileProvider.getUriForFile(
-                context,
-                "${context.packageName}.fileprovider",
-                apkFile
-            )
-            val installIntent = Intent(Intent.ACTION_VIEW).apply {
-                setDataAndType(contentUri, "application/vnd.android.package-archive")
-                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                onStatusText("Installing update...")
+                val contentUri = FileProvider.getUriForFile(
+                    context,
+                    "${context.packageName}.fileprovider",
+                    apkFile
+                )
+                val installIntent = Intent(Intent.ACTION_VIEW).apply {
+                    setDataAndType(contentUri, "application/vnd.android.package-archive")
+                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+                context.startActivity(installIntent)
+            } catch (e: Exception) {
+                onStatusText("Install error: ${e.message}")
+                onProgress(
+                    OtaProgressState(
+                        isVisible = true,
+                        title = "Installer Error",
+                        message = e.message ?: "Could not launch package installer",
+                        progress = null,
+                        isDoneOrError = true
+                    )
+                )
             }
-            context.startActivity(installIntent)
         }.onFailure { err ->
             val msg = err.message ?: "Unknown error"
             if (msg.startsWith("UP_TO_DATE:")) {
