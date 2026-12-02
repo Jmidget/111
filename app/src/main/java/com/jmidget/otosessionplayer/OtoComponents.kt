@@ -9,6 +9,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
+import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.grid.GridCells
@@ -293,30 +294,34 @@ fun CollapsingDiagonalPlaylistHeader(
     onDeletePlaylist: (() -> Unit)?
 ) {
     val totalMs = remember(songs) { songs.sumOf { it.durationMs } }
-    // Take 12 distinct tracks (4 columns x 3 rows) and tile them twice (8 columns) for a seamless infinite loop
-    val baseTiles = remember(playlistName, songs.size) {
+    // Group all distinct tracks in the playlist into 3-row columns
+    val columnTriples = remember(playlistName, songs.size) {
         if (songs.isEmpty()) emptyList()
         else {
-            val distinctCovers = songs.distinctBy { "${it.albumId}_${it.title}" }
-            val source = if (distinctCovers.size >= 4) distinctCovers else songs
-            List(12) { idx -> source[idx % source.size] }
+            val distinct = songs.distinctBy { "${it.albumId}_${it.title}" }
+            val pool = if (distinct.size >= 4) distinct else songs
+            val rem = pool.size % 3
+            val padded = if (rem == 0) pool else pool + pool.take(3 - rem)
+            padded.chunked(3)
         }
     }
 
-    // One-direction continuous scroll: shifts exactly 4 columns (4 * 116dp = 464dp) then wraps seamlessly
-    val infiniteTransition = androidx.compose.animation.core.rememberInfiniteTransition(label = "mosaicLoop")
-    val loopFraction by infiniteTransition.animateFloat(
-        initialValue = 0f,
-        targetValue = 1f,
-        animationSpec = androidx.compose.animation.core.infiniteRepeatable(
-            animation = androidx.compose.animation.core.tween(
-                durationMillis = 16000,
-                easing = androidx.compose.animation.core.LinearEasing
-            ),
-            repeatMode = androidx.compose.animation.core.RepeatMode.Restart
-        ),
-        label = "loopFraction"
-    )
+    // Continuous 60fps one-direction conveyor scroll across ALL columns in the playlist
+    val mosaicRowState = androidx.compose.foundation.lazy.rememberLazyListState()
+    LaunchedEffect(playlistName, columnTriples.size) {
+        if (columnTriples.isNotEmpty()) {
+            var lastNanos = withFrameNanos { it }
+            while (true) {
+                val now = withFrameNanos { it }
+                val dtSec = ((now - lastNanos) / 1_000_000_000f).coerceIn(0f, 0.05f)
+                lastNanos = now
+                val scrolled = mosaicRowState.scrollBy(38f * dtSec)
+                if (scrolled == 0f) {
+                    mosaicRowState.scrollToItem(0)
+                }
+            }
+        }
+    }
 
     val scrollOffsetPx by remember {
         derivedStateOf {
@@ -325,8 +330,6 @@ fun CollapsingDiagonalPlaylistHeader(
         }
     }
     val collapseAlpha = (1f - (scrollOffsetPx / 420f)).coerceIn(0.25f, 1f)
-    val density = androidx.compose.ui.platform.LocalDensity.current
-    val periodPx = with(density) { 464.dp.toPx() } // 4 columns * (106dp tile + 10dp gap)
 
     Column(modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp)) {
         Box(
@@ -337,30 +340,27 @@ fun CollapsingDiagonalPlaylistHeader(
                 .clip(RoundedCornerShape(24.dp))
                 .background(MaterialTheme.colorScheme.surfaceContainerHigh)
         ) {
-            if (baseTiles.isNotEmpty()) {
-                val baseShiftX = with(density) { 44.dp.toPx() }
-                val totalShiftX = baseShiftX + (loopFraction * periodPx) + (scrollOffsetPx * 0.25f)
-                val totalShiftY = with(density) { 68.dp.toPx() } + (scrollOffsetPx * 0.14f)
-
-                Row(
+            if (columnTriples.isNotEmpty()) {
+                // Infinite repeating LazyRow of 3-row tilted columns — zero flashing, fills top-left corner
+                androidx.compose.foundation.lazy.LazyRow(
+                    state = mosaicRowState,
+                    userScrollEnabled = false,
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                     modifier = Modifier
-                        .requiredWidth(1050.dp)
+                        .requiredWidth(650.dp)
                         .requiredHeight(360.dp)
                         .rotate(-16f)
                         .offset {
                             IntOffset(
-                                x = (-totalShiftX).roundToInt(),
-                                y = (-totalShiftY).roundToInt()
+                                x = (-44 - (scrollOffsetPx * 0.25f)).roundToInt(),
+                                y = (-68 - (scrollOffsetPx * 0.14f)).roundToInt()
                             )
                         }
                 ) {
-                    // 8 columns where columns 0..3 repeat identically in columns 4..7 for zero-seam looping
-                    for (col in 0 until 8) {
-                        val patternCol = col % 4
+                    items(Int.MAX_VALUE) { virtualCol ->
+                        val triple = columnTriples[virtualCol % columnTriples.size]
                         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                            for (row in 0 until 3) {
-                                val s = baseTiles[patternCol * 3 + row]
+                            triple.forEach { s ->
                                 AsyncImage(
                                     model = TrackArtRequest(s.contentUri, s.albumArtUri),
                                     contentDescription = null,
