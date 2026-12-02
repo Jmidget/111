@@ -83,9 +83,14 @@ fun buildDynamicOtoScheme(seed: Color, darkTheme: Boolean): ColorScheme {
 
 fun formatDurationMs(ms: Long): String {
     val totalSecs = (ms.coerceAtLeast(0L) / 1000L)
-    val mins = totalSecs / 60L
+    val hours = totalSecs / 3600L
+    val mins = (totalSecs % 3600L) / 60L
     val secs = totalSecs % 60L
-    return String.format("%02d:%02d", mins, secs)
+    return if (hours > 0L) {
+        String.format("%d:%02d:%02d", hours, mins, secs)
+    } else {
+        String.format("%02d:%02d", mins, secs)
+    }
 }
 
 suspend fun loadSongBitmap(context: Context, song: Song): android.graphics.Bitmap? {
