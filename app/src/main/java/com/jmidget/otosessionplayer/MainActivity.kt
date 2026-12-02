@@ -208,17 +208,18 @@ fun OtoSessionApp() {
     }
 
     LaunchedEffect(controller, isPlaying) {
-        var tickCounter = 0
+        var elapsedSleepMs = 0L
         while (true) {
             controller?.let { mc ->
                 currentPosMs = mc.currentPosition.coerceAtLeast(0L)
                 if (mc.duration > 0) durationMs = mc.duration
             }
-            delay(500)
+            val stepMs = if (showNowPlayingSheet) 400L else 1000L
+            delay(stepMs)
             if (sleepTimerMinutesLeft > 0 && isPlaying) {
-                tickCounter++
-                if (tickCounter >= 120) {
-                    tickCounter = 0
+                elapsedSleepMs += stepMs
+                if (elapsedSleepMs >= 60_000L) {
+                    elapsedSleepMs -= 60_000L
                     sleepTimerMinutesLeft--
                     if (sleepTimerMinutesLeft == 0) controller?.pause()
                 }
