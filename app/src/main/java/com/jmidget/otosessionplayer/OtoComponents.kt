@@ -47,6 +47,8 @@ fun SongsWithFastScroller(
     selectedSongIds: Set<Long> = emptySet(),
     onSongClick: (Int) -> Unit,
     onSongLongClick: (Song) -> Unit = {},
+    onSwipeAddToQueue: ((Song) -> Unit)? = null,
+    onSwipeRemoveFromPlaylist: ((Song) -> Unit)? = null,
     headerContent: (@Composable (androidx.compose.foundation.lazy.LazyListState) -> Unit)? = null
 ) {
     val listState = rememberLazyListState()
@@ -96,7 +98,9 @@ fun SongsWithFastScroller(
                     isSelectionMode = isSelectionMode,
                     isSelected = selectedSongIds.contains(song.id),
                     onClick = { onSongClick(index) },
-                    onLongClick = { onSongLongClick(song) }
+                    onLongClick = { onSongLongClick(song) },
+                    onSwipeAddToQueue = onSwipeAddToQueue?.let { { it(song) } },
+                    onSwipeRemoveFromPlaylist = onSwipeRemoveFromPlaylist?.let { { it(song) } }
                 )
             }
         }
@@ -142,7 +146,7 @@ fun SongsWithFastScroller(
         }
     }
 }
-@OptIn(ExperimentalFoundationApi::class)
+@OptIn(ExperimentalFoundationApi::class, ExperimentalMaterial3Api::class)
 @Composable
 fun SongRowItem(
     song: Song,
@@ -150,64 +154,119 @@ fun SongRowItem(
     isSelectionMode: Boolean = false,
     isSelected: Boolean = false,
     onClick: () -> Unit,
-    onLongClick: () -> Unit = {}
+    onLongClick: () -> Unit = {},
+    onSwipeAddToQueue: (() -> Unit)? = null,
+    onSwipeRemoveFromPlaylist: (() -> Unit)? = null
 ) {
     val bgColor = when {
         isSelected -> MaterialTheme.colorScheme.tertiaryContainer
         isPlaying -> MaterialTheme.colorScheme.primaryContainer
         else -> MaterialTheme.colorScheme.surfaceContainerLow
     }
-    Row(
-        verticalAlignment = Alignment.CenterVertically,
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(16.dp))
-            .background(bgColor)
-            .combinedClickable(onClick = onClick, onLongClick = onLongClick)
-            .padding(10.dp)
+
+    val dismissState = rememberSwipeToDismissBoxState(
+        confirmValueChange = { value ->
+            when (value) {
+                SwipeToDismissBoxValue.StartToEnd -> {
+                    onSwipeAddToQueue?.invoke()
+                    false // Snap row back cleanly after queuing
+                }
+                SwipeToDismissBoxValue.EndToStart -> {
+                    if (onSwipeRemoveFromPlaylist != null) {
+                        onSwipeRemoveFromPlaylist.invoke()
+                        true
+                    } else false
+                }
+                SwipeToDismissBoxValue.Settled -> false
+            }
+        }
+    )
+
+    SwipeToDismissBox(
+        state = dismissState,
+        enableDismissFromStartToEnd = onSwipeAddToQueue != null && !isSelectionMode,
+        enableDismissFromEndToStart = onSwipeRemoveFromPlaylist != null && !isSelectionMode,
+        backgroundContent = {
+            val dir = dismissState.dismissDirection
+            val pillColor = when (dir) {
+                SwipeToDismissBoxValue.StartToEnd -> MaterialTheme.colorScheme.secondaryContainer
+                SwipeToDismissBoxValue.EndToStart -> MaterialTheme.colorScheme.errorContainer
+                else -> Color.Transparent
+            }
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .clip(RoundedCornerShape(16.dp))
+                    .background(pillColor)
+                    .padding(horizontal = 18.dp)
+            ) {
+                if (dir == SwipeToDismissBoxValue.StartToEnd) {
+                    Icon(Icons.Rounded.QueuePlayNext, contentDescription = null, tint = MaterialTheme.colorScheme.onSecondaryContainer)
+                    Spacer(Modifier.width(8.dp))
+                    Text("Play Next", fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSecondaryContainer)
+                }
+                Spacer(Modifier.weight(1f))
+                if (dir == SwipeToDismissBoxValue.EndToStart && onSwipeRemoveFromPlaylist != null) {
+                    Text("Remove", fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onErrorContainer)
+                    Spacer(Modifier.width(8.dp))
+                    Icon(Icons.Rounded.PlaylistRemove, contentDescription = null, tint = MaterialTheme.colorScheme.onErrorContainer)
+                }
+            }
+        }
     ) {
-        if (isSelectionMode) {
-            Checkbox(
-                checked = isSelected,
-                onCheckedChange = { onClick() },
-                modifier = Modifier.padding(end = 8.dp)
-            )
-        }
-        Box(
-            contentAlignment = Alignment.Center,
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
             modifier = Modifier
-                .size(48.dp)
-                .clip(RoundedCornerShape(12.dp))
-                .background(MaterialTheme.colorScheme.surfaceContainerHighest)
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(16.dp))
+                .background(bgColor)
+                .combinedClickable(onClick = onClick, onLongClick = onLongClick)
+                .padding(10.dp)
         ) {
-            Icon(
-                imageVector = if (isPlaying) Icons.Rounded.GraphicEq else Icons.Rounded.MusicNote,
-                contentDescription = null,
-                tint = MaterialTheme.colorScheme.primary
-            )
-            AsyncImage(
-                model = TrackArtRequest(song.contentUri, song.albumArtUri),
-                contentDescription = null,
-                contentScale = ContentScale.Crop,
-                modifier = Modifier.fillMaxSize()
-            )
-        }
-        Spacer(Modifier.width(12.dp))
-        Column(modifier = Modifier.weight(1f)) {
-            Text(
-                text = song.title,
-                style = MaterialTheme.typography.bodyLarge,
-                fontWeight = if (isPlaying || isSelected) FontWeight.Bold else FontWeight.Medium,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-            Text(
-                text = "${song.artist} • ${formatDurationMs(song.durationMs)}",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
+            if (isSelectionMode) {
+                Checkbox(
+                    checked = isSelected,
+                    onCheckedChange = { onClick() },
+                    modifier = Modifier.padding(end = 8.dp)
+                )
+            }
+            Box(
+                contentAlignment = Alignment.Center,
+                modifier = Modifier
+                    .size(48.dp)
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(MaterialTheme.colorScheme.surfaceContainerHighest)
+            ) {
+                Icon(
+                    imageVector = if (isPlaying) Icons.Rounded.GraphicEq else Icons.Rounded.MusicNote,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary
+                )
+                AsyncImage(
+                    model = TrackArtRequest(song.contentUri, song.albumArtUri),
+                    contentDescription = null,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize()
+                )
+            }
+            Spacer(Modifier.width(12.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = song.title,
+                    style = MaterialTheme.typography.bodyLarge,
+                    fontWeight = if (isPlaying || isSelected) FontWeight.Bold else FontWeight.Medium,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    text = "${song.artist} • ${formatDurationMs(song.durationMs)}",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
         }
     }
 }
@@ -291,6 +350,7 @@ fun CollapsingDiagonalPlaylistHeader(
     onBack: () -> Unit,
     onPlayOrResume: () -> Unit,
     onShufflePlaylist: () -> Unit,
+    onRenamePlaylist: (() -> Unit)? = null,
     onDeletePlaylist: (() -> Unit)?
 ) {
     val totalMs = remember(songs) { songs.sumOf { it.durationMs } }
@@ -399,13 +459,45 @@ fun CollapsingDiagonalPlaylistHeader(
                 Icon(Icons.Rounded.ArrowBack, contentDescription = "Back to Playlists")
             }
 
-            if (onDeletePlaylist != null) {
-                FilledTonalIconButton(
-                    onClick = onDeletePlaylist,
-                    shape = CircleShape,
-                    modifier = Modifier.align(Alignment.TopEnd).padding(10.dp).size(38.dp)
+            if (onRenamePlaylist != null || onDeletePlaylist != null) {
+                var menuExpanded by remember { mutableStateOf(false) }
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.align(Alignment.TopEnd).padding(10.dp)
                 ) {
-                    Icon(Icons.Rounded.DeleteOutline, contentDescription = "Delete Playlist", tint = MaterialTheme.colorScheme.error)
+                    if (onRenamePlaylist != null) {
+                        Box {
+                            FilledTonalIconButton(
+                                onClick = { menuExpanded = true },
+                                shape = CircleShape,
+                                modifier = Modifier.size(38.dp)
+                            ) {
+                                Icon(Icons.Rounded.MoreVert, contentDescription = "Playlist Options")
+                            }
+                            DropdownMenu(
+                                expanded = menuExpanded,
+                                onDismissRequest = { menuExpanded = false }
+                            ) {
+                                DropdownMenuItem(
+                                    text = { Text("Rename playlist") },
+                                    leadingIcon = { Icon(Icons.Rounded.Edit, contentDescription = null) },
+                                    onClick = {
+                                        menuExpanded = false
+                                        onRenamePlaylist()
+                                    }
+                                )
+                            }
+                        }
+                    }
+                    if (onDeletePlaylist != null) {
+                        FilledTonalIconButton(
+                            onClick = onDeletePlaylist,
+                            shape = CircleShape,
+                            modifier = Modifier.size(38.dp)
+                        ) {
+                            Icon(Icons.Rounded.DeleteOutline, contentDescription = "Delete Playlist", tint = MaterialTheme.colorScheme.error)
+                        }
+                    }
                 }
             }
         }
