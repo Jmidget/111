@@ -8,6 +8,8 @@ import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.draw.blur
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.toArgb
@@ -772,8 +774,9 @@ fun OtoSessionApp() {
                                  }
                              },
                              onSongLongClick = { song -> toggleSongSelection(song.id) },
-                             onSwipeAddToQueue = { song -> addSongsToLiveQueue(listOf(song)) }
-                         )
+                                onSwipeAddToQueue = { song -> addSongsToLiveQueue(listOf(song)) }
+                            )
+                        }
 
                         1 -> FoldersBrowser(
                             allSongs = displayedSongs,
@@ -849,20 +852,18 @@ fun OtoSessionApp() {
                                  },
                                  onSwipeAddToQueue = { song -> addSongsToLiveQueue(listOf(song)) },
                                  onSwipeRemoveFromPlaylist = if (!openedPlaylist.isLibrary) {
-                                     { song ->
-                                         sessions = sessions.map {
-                                             if (it.id == openedPlaylist.id) {
-                                                 it.copy(
-                                                     songIds = it.songIds.filterNot { id -> id == song.id },
-                                                     queueOrderIds = it.queueOrderIds.filterNot { id -> id == song.id }
-                                                 )
-                                             } else it
-                                         }
-                                         SessionStore.saveSessions(context, sessions, activeSessionId)
-                                     }
-                                 } else null,
-                                        )
-                                    },
+                                        { song ->
+                                            sessions = sessions.map {
+                                                if (it.id == openedPlaylist.id) {
+                                                    it.copy(
+                                                        songIds = it.songIds.filterNot { id -> id == song.id },
+                                                        queueOrderIds = it.queueOrderIds.filterNot { id -> id == song.id }
+                                                    )
+                                                } else it
+                                            }
+                                            SessionStore.saveSessions(context, sessions, activeSessionId)
+                                        }
+                                    } else null,
                                     onSongClick = { idx ->
                                         if (selectedSongIds.isNotEmpty()) {
                                             toggleSongSelection(playlistSongs[idx].id)
@@ -886,6 +887,7 @@ fun OtoSessionApp() {
                                 )
                             }
                         }
+                                        
                         3 -> AlbumsBrowser(
                             allSongs = displayedSongs,
                             currentSongId = currentSongId,
@@ -976,7 +978,7 @@ fun OtoSessionApp() {
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .pointerInput(currentSong.id) {
-                                        androidx.compose.foundation.gestures.detectHorizontalDragGestures(
+                                        detectHorizontalDragGestures(
                                             onDragStart = { dragDeltaX = 0f },
                                             onHorizontalDrag = { change, dragAmount ->
                                                 change.consume()
