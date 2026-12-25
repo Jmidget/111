@@ -391,9 +391,7 @@ fun OtoSessionApp() {
         mutable.addAll(insertIdx, addedIds)
         liveQueueIds = mutable
         mc.addMediaItems(insertIdx, songsToAdd.map { buildMediaItemForSong(it) })
-    }
-
-    sessions = sessions.map {
+        sessions = sessions.map {
             if (it.id == activeSessionId) it.copy(queueOrderIds = liveQueueIds) else it
         }
         SessionStore.saveSessions(context, sessions, activeSessionId)
