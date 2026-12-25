@@ -34,6 +34,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
@@ -94,6 +95,7 @@ fun OtoSessionApp() {
     var blurCoverThemeEnabled by remember { mutableStateOf(true) }
     var blurredCoverBitmap by remember { mutableStateOf<android.graphics.Bitmap?>(null) }
     var playlistToDelete by remember { mutableStateOf<PlaylistSession?>(null) }
+    var playlistToRename by remember { mutableStateOf<PlaylistSession?>(null) }
     val drawerState = rememberDrawerState(initialValue = DrawerValue.Closed)
     val drawerScope = rememberCoroutineScope()
     var seedColor by remember { mutableStateOf(Color(0xFF7D5260)) }
@@ -275,7 +277,7 @@ fun OtoSessionApp() {
 
         mc.setMediaItems(mediaItems, safeIdx, resumeMs)
         mc.playbackParameters = PlaybackParameters(session.playbackSpeed, session.playbackSpeed)
-        mc.shuffleModeEnabled = session.isShuffle
+        mc.shuffleModeEnabled = false
         mc.repeatMode = when (session.repeatMode) {
             1 -> Player.REPEAT_MODE_ALL
             2 -> Player.REPEAT_MODE_ONE
@@ -391,6 +393,12 @@ fun OtoSessionApp() {
         mc.addMediaItems(insertIdx, songsToAdd.map { buildMediaItemForSong(it) })
     }
 
+    sessions = sessions.map {
+            if (it.id == activeSessionId) it.copy(queueOrderIds = liveQueueIds) else it
+        }
+        SessionStore.saveSessions(context, sessions, activeSessionId)
+    }
+    
     fun cycleRepeat() {
         val cur = activeSession ?: return
         val nextRepeat = (cur.repeatMode + 1) % 3
@@ -755,18 +763,18 @@ fun OtoSessionApp() {
                                 currentSongId = currentSongId,
                                 selectedSongIds = selectedSongIds,
                                 onSongClick = { idx ->
-                                    val clickedSong = displayedSongs[idx]
-                                    if (selectedSongIds.isNotEmpty()) {
-                                        toggleSongSelection(clickedSong.id)
-                                    } else {
-                                        val lib = sessions.firstOrNull { it.isLibrary } ?: activeSession ?: return@SongsWithFastScroller
-                                        activeSessionId = lib.id
-                                        playQueueInSession(lib, displayedSongs, idx)
-                                    }
-                                },
-                                onSongLongClick = { song -> toggleSongSelection(song.id) }
-                            )
-                        }
+                                 val clickedSong = displayedSongs[idx]
+                                 if (selectedSongIds.isNotEmpty()) {
+                                     toggleSongSelection(clickedSong.id)
+                                 } else {
+                                     val lib = sessions.firstOrNull { it.isLibrary } ?: activeSession ?: return@SongsWithFastScroller
+                                     activeSessionId = lib.id
+                                     playQueueInSession(lib, displayedSongs, idx)
+                                 }
+                             },
+                             onSongLongClick = { song -> toggleSongSelection(song.id) },
+                             onSwipeAddToQueue = { song -> addSongsToLiveQueue(listOf(song)) }
+                         )
 
                         1 -> FoldersBrowser(
                             allSongs = displayedSongs,
@@ -817,24 +825,43 @@ fun OtoSessionApp() {
                                                 }
                                             },
                                             onShufflePlaylist = {
-                                                if (playlistSongs.isNotEmpty()) {
-                                                    val shuffledOrder = playlistSongs.shuffled()
-                                                    val shuffledIds = shuffledOrder.map { it.id }
-                                                    val updatedSession = openedPlaylist.copy(
-                                                        isShuffle = true,
-                                                        currentIndex = 0,
-                                                        positionMs = 0L,
-                                                        queueOrderIds = shuffledIds
-                                                    )
-                                                    sessions = sessions.map { if (it.id == openedPlaylist.id) updatedSession else it }
-                                                    activeSessionId = updatedSession.id
-                                                    SessionStore.saveSessions(context, sessions, activeSessionId)
-                                                    playQueueInSession(updatedSession, shuffledOrder, 0, 0L, autoPlay = true)
-                                                }
-                                            },
-                                            onDeletePlaylist = if (!openedPlaylist.isLibrary) {
-                                                { playlistToDelete = openedPlaylist }
-                                            } else null
+                                             if (playlistSongs.isNotEmpty()) {
+                                                 val shuffledOrder = playlistSongs.shuffled()
+                                                 val shuffledIds = shuffledOrder.map { it.id }
+                                                 val updatedSession = openedPlaylist.copy(
+                                                     isShuffle = true,
+                                                     currentIndex = 0,
+                                                     positionMs = 0L,
+                                                     queueOrderIds = shuffledIds
+                                                 )
+                                                 sessions = sessions.map { if (it.id == openedPlaylist.id) updatedSession else it }
+                                                 activeSessionId = updatedSession.id
+                                                 SessionStore.saveSessions(context, sessions, activeSessionId)
+                                                 playQueueInSession(updatedSession, shuffledOrder, 0, 0L, autoPlay = true)
+                                             }
+                                         },
+                                         onRenamePlaylist = if (!openedPlaylist.isLibrary) {
+                                             { playlistToRename = openedPlaylist }
+                                         } else null,
+                                         onDeletePlaylist = if (!openedPlaylist.isLibrary) {
+                                             { playlistToDelete = openedPlaylist }
+                                         } else null
+                                     )
+                                 },
+                                 onSwipeAddToQueue = { song -> addSongsToLiveQueue(listOf(song)) },
+                                 onSwipeRemoveFromPlaylist = if (!openedPlaylist.isLibrary) {
+                                     { song ->
+                                         sessions = sessions.map {
+                                             if (it.id == openedPlaylist.id) {
+                                                 it.copy(
+                                                     songIds = it.songIds.filterNot { id -> id == song.id },
+                                                     queueOrderIds = it.queueOrderIds.filterNot { id -> id == song.id }
+                                                 )
+                                             } else it
+                                         }
+                                         SessionStore.saveSessions(context, sessions, activeSessionId)
+                                     }
+                                 } else null,
                                         )
                                     },
                                     onSongClick = { idx ->
@@ -944,10 +971,41 @@ fun OtoSessionApp() {
                                 contentScale = ContentScale.Crop,
                                 modifier = Modifier.size(235.dp).clip(RoundedCornerShape(24.dp)).background(MaterialTheme.colorScheme.primaryContainer)
                             )
-                            Spacer(Modifier.height(14.dp))
-                            Text(currentSong.title, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            Spacer(Modifier.height(2.dp))
-                            Text(currentSong.artist, style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            var dragDeltaX by remember { mutableFloatStateOf(0f) }
+                            Column(
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .pointerInput(currentSong.id) {
+                                        androidx.compose.foundation.gestures.detectHorizontalDragGestures(
+                                            onDragStart = { dragDeltaX = 0f },
+                                            onHorizontalDrag = { change, dragAmount ->
+                                                change.consume()
+                                                dragDeltaX += dragAmount
+                                            },
+                                            onDragEnd = {
+                                                if (dragDeltaX < -90f) {
+                                                    controller?.seekToNext()
+                                                } else if (dragDeltaX > 90f) {
+                                                    controller?.seekToPrevious()
+                                                }
+                                                dragDeltaX = 0f
+                                            }
+                                        )
+                                    }
+                            ) {
+                                Spacer(Modifier.height(6.dp))
+                                AsyncImage(
+                                    model = TrackArtRequest(currentSong.contentUri, currentSong.albumArtUri),
+                                    contentDescription = null,
+                                    contentScale = ContentScale.Crop,
+                                    modifier = Modifier.size(235.dp).clip(RoundedCornerShape(24.dp)).background(MaterialTheme.colorScheme.primaryContainer)
+                                )
+                                Spacer(Modifier.height(14.dp))
+                                Text(currentSong.title, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Spacer(Modifier.height(2.dp))
+                                Text(currentSong.artist, style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            }
                             Spacer(Modifier.height(10.dp))
 
                             val curRepeat = activeSession?.repeatMode ?: 0
@@ -1282,6 +1340,35 @@ fun OtoSessionApp() {
                     },
                     dismissButton = {
                         TextButton(onClick = { playlistToDelete = null }) { Text("Cancel") }
+                    }
+                )
+            }
+
+            playlistToRename?.let { targetPl ->
+                var editedName by remember(targetPl.id) { mutableStateOf(targetPl.name) }
+                AlertDialog(
+                    onDismissRequest = { playlistToRename = null },
+                    title = { Text("Rename Playlist") },
+                    text = {
+                        OutlinedTextField(
+                            value = editedName,
+                            onValueChange = { editedName = it },
+                            singleLine = true,
+                            placeholder = { Text("Playlist name") }
+                        )
+                    },
+                    confirmButton = {
+                        TextButton(onClick = {
+                            val clean = editedName.trim()
+                            if (clean.isNotEmpty()) {
+                                sessions = sessions.map { if (it.id == targetPl.id) it.copy(name = clean) else it }
+                                SessionStore.saveSessions(context, sessions, activeSessionId)
+                            }
+                            playlistToRename = null
+                        }) { Text("Save") }
+                    },
+                    dismissButton = {
+                        TextButton(onClick = { playlistToRename = null }) { Text("Cancel") }
                     }
                 )
             }
