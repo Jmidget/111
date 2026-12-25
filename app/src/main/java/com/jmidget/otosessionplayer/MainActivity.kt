@@ -398,7 +398,7 @@ fun OtoSessionApp() {
         }
         SessionStore.saveSessions(context, sessions, activeSessionId)
     }
-    
+
     fun cycleRepeat() {
         val cur = activeSession ?: return
         val nextRepeat = (cur.repeatMode + 1) % 3
@@ -414,6 +414,7 @@ fun OtoSessionApp() {
     fun toggleSongSelection(songId: Long) {
         selectedSongIds = if (selectedSongIds.contains(songId)) selectedSongIds - songId else selectedSongIds + songId
     }
+
     MaterialTheme(colorScheme = colorScheme) {
         Surface(modifier = Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
             if (!hasPermission) {
